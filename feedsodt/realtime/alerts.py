@@ -51,7 +51,10 @@ EFFECT = {
     "utr_99": A.NO_SERVICE,  # odwołany na odcinku
 }
 CODE_RE = re.compile(r"^utr_[0-9]+$")
-SENTENCE_RE = re.compile(r"(?<=\.) ")
+#: Koniec zdania: kropka i spacja, ale nie po skrótach z komunikatów PLK („przez st. Warszawa").
+SENTENCE_RE = re.compile(r"(?<=\.)(?<!\bst\.)(?<!\bok\.)(?<!\bnr\.)(?<!\bul\.)(?<!\bgodz\.) ")
+#: Ponowna próba pobrania słownika typów (ok. 1 MB) po błędzie, nie co przebieg.
+TYPES_RETRY_S = 3600
 
 
 def texts(message, typed, types):
@@ -66,8 +69,12 @@ def texts(message, typed, types):
     return header, ("" if header == message else message)
 
 
-def build_alerts(static, disruptions, types, now, stats):
-    """Lista słowników alertu z /disruptions/shortened (pole ds), posortowana po id."""
+def build_alerts(static, disruptions, types, now, stats, actual_end=None):
+    """Lista słowników alertu z /disruptions/shortened (pole ds), posortowana po id.
+    actual_end: (trip_id, start_date) -> rzeczywisty koniec kursu z TripUpdates; kurs
+    opóźniony zostaje w alercie do późniejszego z końców, tak jak w TripUpdates."""
+    actual_end = actual_end or {}
+    by_pseq = {}  # id(kurs) -> pseq -> postoje; stacja łącząca odcinki jest w obu
     out = []
     for d in disruptions:
         message = (d.get("msg") or "").strip()
@@ -80,17 +87,26 @@ def build_alerts(static, disruptions, types, now, stats):
                 stats["alert: błędna para"] += 1
                 continue
             trip, _how = static.trip(r.get("sid"), r.get("oid"), od)
-            stop = trip and next((s for s in trip["st"] if s.pseq == r.get("seq")), None)
-            if not stop:
+            if trip is None:
+                stats["alert: para niedopasowana"] += 1
+                continue
+            index = by_pseq.get(id(trip))
+            if index is None:
+                index = by_pseq[id(trip)] = defaultdict(list)
+                for s in trip["st"]:
+                    index[s.pseq].append(s)
+            stops = index.get(r.get("seq"))
+            if not stops:
                 stats["alert: para niedopasowana"] += 1
                 continue
             date = f"{trip['gtfs_date']:%Y%m%d}"
-            end = static.end_at(stop.tid, date)
-            if end < now - FINISHED_GRACE_S:
-                stats["alert: kurs zakończony"] += 1
-                continue
-            selectors.add((stop.tid, date, stop.stop_id))
-            ends[date] = max(ends.get(date, 0), end)
+            for stop in stops:
+                end = max(static.end_at(stop.tid, date), actual_end.get((stop.tid, date), 0))
+                if end < now - FINISHED_GRACE_S:
+                    stats["alert: kurs zakończony"] += 1
+                    continue
+                selectors.add((stop.tid, date, stop.stop_id))
+                ends[date] = max(ends.get(date, 0), end)
         if not selectors:
             stats["alert bez trwających kursów"] += 1
             continue
@@ -142,6 +158,7 @@ class AlertsBuilder:
     def __init__(self, tu: TUBuilder):
         self.tu = tu
         self.types, self.types_day = {}, None  # słownik typów utrudnień, raz dziennie
+        self.types_try = 0.0
 
     def run_once(self, out_path: Path) -> None:
         """Po TUBuilder.run_once. Błąd inny niż limit zostawia poprzedni plik i nie
@@ -150,14 +167,17 @@ class AlertsBuilder:
             today = dt.datetime.now(TZ).date()
             days = (today - dt.timedelta(days=1), today + dt.timedelta(days=1))
             # Słowniki to ok. 1 MB (głównie nazwy stacji), samo ds ok. 130 kB.
-            fresh_types = self.types_day != today
+            fresh_types = self.types_day != today and time.time() - self.types_try >= TYPES_RETRY_S
+            if fresh_types:
+                self.types_try = time.time()
             r = self.tu.api.disruptions(*days, dictionaries=fresh_types)
             if fresh_types:
                 self.types, self.types_day = r.get("dt") or self.types, today
             ds = r.get("ds") or []
             stats = defaultdict(int)
             now = int(time.time())
-            feed = to_feed(build_alerts(self.tu.static, ds, self.types, now, stats), now)
+            found = build_alerts(self.tu.static, ds, self.types, now, stats, self.tu.actual_end)
+            feed = to_feed(found, now)
             write_feed(feed, out_path)
             log.info(
                 "alerty: %d utrudnień z API -> %d encji; %s",

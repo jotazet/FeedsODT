@@ -516,3 +516,78 @@ def test_alert_drops_finished_trips_then_the_alert(national_zip):
     assert selected(_at(9, grace + 1)) == ["PLK_KS_101_1"]
     assert selected(_at(11, grace + 1)) == []
 
+
+
+def test_alert_keeps_a_delayed_trip_until_its_actual_end(national_zip):
+    from feedsodt.realtime.alerts import FINISHED_GRACE_S, build_alerts
+
+    static = _plk_static(national_zip)
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(100, 1, 3)]}]
+    late = _at(10, 0)  # KS 1234 rozkładowo do 09:00, przyjechał o 10:00
+    now = late + FINISHED_GRACE_S - 60
+    assert build_alerts(static, ds, {}, now, defaultdict(int)) == []
+    [alert] = build_alerts(static, ds, {}, now, defaultdict(int), {("PLK_KS_100_1", D): late})
+    assert alert["end"] == late
+
+
+def test_alert_names_both_legs_at_the_joining_station():
+    from feedsodt.realtime.alerts import build_alerts
+    from feedsodt.realtime.plk import Stop
+
+    class Static:
+        trip_ = {
+            "gtfs_date": DAY,
+            "st": [
+                Stop(1, 1, "T_LEG0", "1", "", "", "1_RAIL"),
+                Stop(2, 2, "T_LEG0", "2", "", "", "2_RAIL_1"),
+                Stop(3, 2, "T_LEG1", "2", "", "", "2_RAIL_2"),
+                Stop(4, 3, "T_LEG1", "3", "", "", "3_RAIL"),
+            ],
+        }
+
+        def trip(self, sid, oid, od):
+            return self.trip_, "id"
+
+        def end_at(self, tid, start_date):
+            return day_base(start_date) + 86_000
+
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(1, 1, 2)]}]
+    [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
+    assert alert["selectors"] == [("T_LEG0", D, "2_RAIL_1"), ("T_LEG1", D, "2_RAIL_2")]
+
+
+def test_alert_header_does_not_split_at_abbreviations():
+    from feedsodt.realtime.alerts import texts
+
+    msg = "Warszawa Gdańska. Opóźnienia ok. 20 minut. Pociągi przez st. Warszawa Centralna."
+    assert texts(msg, False, {})[0] == "Warszawa Gdańska. Opóźnienia ok. 20 minut."
+
+
+def test_alerts_builder_keeps_the_file_on_error_and_fetches_types_once(national_zip, tmp_path):
+    from feedsodt.realtime.alerts import AlertsBuilder
+    from feedsodt.realtime.plk import RateLimited
+
+    class Api:
+        calls, fail = [], None
+
+        def disruptions(self, d_from, d_to, dictionaries=False):
+            self.calls.append(dictionaries)
+            if self.fail:
+                raise self.fail
+            return {"ds": [], "dt": {"utr_48": "Kolizja"} if dictionaries else None}
+
+    class Tu:
+        api, static, actual_end = Api(), _plk_static(national_zip), {}
+
+    alerts, out = AlertsBuilder(Tu()), tmp_path / "alerts.pb"
+    alerts.run_once(out)
+    alerts.run_once(out)
+    assert Tu.api.calls == [True, False]  # słownik raz dziennie
+    assert alerts.types == {"utr_48": "Kolizja"}
+    out.write_bytes(b"poprzedni")
+    Tu.api.fail = RuntimeError("HTTP 500")
+    alerts.run_once(out)  # błąd alertów nie wychodzi do pętli TU
+    assert out.read_bytes() == b"poprzedni"
+    Tu.api.fail = RateLimited("429")
+    with pytest.raises(RateLimited):  # limit wspólny z TU: pętla ma odczekać
+        alerts.run_once(out)

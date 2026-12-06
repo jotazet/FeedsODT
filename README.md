@@ -412,7 +412,9 @@ zapytaniem więcej, z utrudnień od wczoraj do jutra. Utrudnienie PLK wymienia p
 i `stop_id` z `stop_times.txt`. Planer ODT pokazuje taki alert i przy pociągu, i na
 stacji, a nie oznacza pociągów, których utrudnienie nie dotyczy. API nie podaje, od kiedy
 do kiedy utrudnienie obowiązuje, więc `active_period` to czas dotkniętych kursów; kurs
-wypada z alertu 10 minut po rozkładowym końcu, alert razem z ostatnim kursem. Nagłówek to
+wypada z alertu tak jak z TripUpdates, 10 minut po późniejszym z końców, rzeczywistym
+i rozkładowym, a alert razem z ostatnim kursem. Na stacji łączącej odcinki kursu
+(`_LEG0`, `_LEG1`) alert dostają oba odcinki. Nagłówek to
 pierwsze zdanie komunikatu (w komunikatach bez kodu typu, w formie „Miejsce. Przyczyna.
 …", dwa pierwsze), opis to cały komunikat. Część utrudnień ma zamiast treści sam kod
 typu (np. `utr_48`); wtedy nagłówkiem jest nazwa ze słownika typów, pobieranego raz

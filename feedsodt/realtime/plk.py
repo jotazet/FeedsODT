@@ -442,6 +442,12 @@ def build_updates(static, trains, stats):
     return out
 
 
+def last_time(update):
+    """Ostatni czas (unix) w aktualizacji kursu; 0, gdy nie ma czasów (odwołany)."""
+    times = (t for s in update["stop_times"] for t in (s.get("arrival"), s.get("departure")))
+    return max((t for t in times if t), default=0)
+
+
 def drop_finished(static, updates, now, stats):
     """Bez kursów, które przestały być istotne dla pasażera.
 
@@ -453,9 +459,8 @@ def drop_finished(static, updates, now, stats):
     API PLK oddaje dwa dni wstecz, więc bez tego ok. 98% pliku to kursy zakończone."""
     out, cutoff = [], now - FINISHED_GRACE_S
     for u in updates:
-        times = [t for s in u["stop_times"] for t in (s.get("arrival"), s.get("departure")) if t]
         scheduled = static.end_at(u["trip_id"], u["start_date"])
-        if max(times, default=0) < cutoff and scheduled < cutoff:
+        if last_time(u) < cutoff and scheduled < cutoff:
             stats["kurs zakończony (pominięty)"] += 1
             continue
         out.append(u)
@@ -499,6 +504,9 @@ class TUBuilder:
         self.api = PlkApi(apikey)
         self.static_url, self.cache, self.refresh_at = static_url, cache_dir, static_refresh_at
         self.static, self.static_key, self.alt_at = None, None, 0.0
+        #: (trip_id, start_date) -> rzeczywisty koniec z ostatniego TU; alerty trzymają
+        #: opóźniony kurs tak długo jak TripUpdates
+        self.actual_end = {}
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     def ensure_static(self):
@@ -542,6 +550,7 @@ class TUBuilder:
         updates = drop_finished(self.static, build_updates(self.static, trains, stats), now, stats)
         feed = to_feed(updates, parse_local(ts) if ts else now)
         write_feed(feed, out_path)
+        self.actual_end = {(u["trip_id"], u["start_date"]): last_time(u) for u in updates}
         info = {
             "trains": len(trains),
             "entities": len(feed.entity),
