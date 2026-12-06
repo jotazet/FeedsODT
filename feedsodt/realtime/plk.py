@@ -31,6 +31,7 @@ import requests
 from google.transit import gtfs_realtime_pb2 as rt
 
 from ..http import USER_AGENT
+from . import alerts
 from .vehicles import TZ, cached, day_base, gsecs, write_feed, zip_csv
 
 log = logging.getLogger(__name__)
@@ -177,6 +178,7 @@ class PlkStatic:
                         self.canon.get(station, station),
                         r.get("platform", ""),
                         r.get("track", ""),
+                        r["stop_id"],
                     )
                 )
             for tid, keys in tid_keys.items():
@@ -266,6 +268,17 @@ class PlkApi:
             if not (o.get("pg") or {}).get("hn"):
                 return ts, trains
         raise RuntimeError(f"operacje zajmują więcej niż {MAX_PAGES} stron")
+
+    def disruptions(self, d_from, d_to, dictionaries=False):
+        return self.get(
+            "/disruptions/shortened",
+            {
+                "dateFrom": d_from.isoformat(),
+                "dateTo": d_to.isoformat(),
+                "dictionaries": str(dictionaries).lower(),
+                "carriersExclude": f"WKD,{int(time.time())}",  # jak w operations()
+            },
+        )
 
     def schedules_shortened(self, d_from, d_to):
         return self.get(
@@ -389,7 +402,7 @@ def build_updates(static, trains, stats):
 
         by_psn = {s.get("psn"): s for s in stops}
         ups = {t: base(t) for t in tids}
-        for gseq, pseq, tid, _sid, platform, track in trip["st"]:
+        for gseq, pseq, tid, _sid, platform, track, _stop in trip["st"]:
             s = by_psn.get(pseq)
             if s is None:
                 continue
@@ -468,6 +481,7 @@ class TUBuilder:
         self.api = PlkApi(apikey)
         self.static_url, self.cache, self.refresh_at = static_url, cache_dir, static_refresh_at
         self.static, self.static_key, self.alt_at = None, None, 0.0
+        self.types, self.types_day = {}, None  # słownik typów utrudnień, raz dziennie
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     def ensure_static(self):
@@ -526,3 +540,32 @@ class TUBuilder:
         )
         log.info("  %s", dict(stats))
         return feed, info
+
+    def run_alerts(self, out_path: Path) -> int:
+        """Alerty z /disruptions po run_once (ten sam statyczny GTFS). Zwraca liczbę
+        zapytań. Błąd inny niż limit zostawia poprzedni plik i nie zatrzymuje TU."""
+        req0 = self.api.requests
+        try:
+            today = dt.datetime.now(TZ).date()
+            days = (today - dt.timedelta(days=1), today + dt.timedelta(days=1))
+            # Słowniki to ok. 1 MB (głównie nazwy stacji), samo ds ok. 130 kB.
+            fresh_types = self.types_day != today
+            r = self.api.disruptions(*days, dictionaries=fresh_types)
+            if fresh_types and r.get("dt"):
+                self.types, self.types_day = r["dt"], today
+            stats = defaultdict(int)
+            now = int(time.time())
+            found = alerts.build_alerts(self.static, r.get("ds") or [], self.types, now, stats)
+            feed = alerts.to_feed(found, now)
+            write_feed(feed, out_path)
+            log.info(
+                "alerty: %d utrudnień z API -> %d encji; %s",
+                len(r.get("ds") or []),
+                len(feed.entity),
+                dict(stats),
+            )
+        except RateLimited:
+            raise
+        except Exception as ex:
+            log.error("błąd alertów: %r", ex)
+        return self.api.requests - req0

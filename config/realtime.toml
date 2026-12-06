@@ -1,6 +1,6 @@
 # GTFS-RT kolei: `python -m feedsodt realtime` (usługa `realtime` w docker-compose).
 #
-# Oba pliki wyjściowe są kluczowane krajowym GTFS kolejowym mkuran.pl: trip_id
+# Wszystkie pliki wyjściowe są kluczowane krajowym GTFS kolejowym mkuran.pl: trip_id
 # i start_date pochodzą z polish_trains.zip, nie z feedów przewoźników. Konsument
 # łączy je z tym statycznym plikiem.
 #

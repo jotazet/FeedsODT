@@ -1,7 +1,8 @@
-"""`python -m feedsodt realtime`: dwa pliki GTFS-RT odświeżane co zadaną liczbę sekund.
+"""`python -m feedsodt realtime`: trzy pliki GTFS-RT odświeżane co zadaną liczbę sekund.
 
   <output>/rt/polish-trains-trip-updates.pb       TripUpdates z API PKP PLK (plk.py)
   <output>/rt/polish-trains-vehicle-positions.pb  VehiclePositions z feedów przewoźników (vehicles.py)
+  <output>/rt/polish-trains-alerts.pb             Service Alerts z API PKP PLK (alerts.py), razem z TU
 
 Osobny proces od demona feedów statycznych: przebieg statyczny trzyma blokadę
 `.work/.lock` nawet kilkadziesiąt minut, a pliki RT mają się pojawiać co kilkadziesiąt
@@ -25,6 +26,7 @@ log = logging.getLogger(__name__)
 
 TU_FILE = "polish-trains-trip-updates.pb"
 VP_FILE = "polish-trains-vehicle-positions.pb"
+ALERTS_FILE = "polish-trains-alerts.pb"
 #: Starszy własny TU -> VehiclePositions bierze zapasowy national.rt z konfiguracji.
 TU_MAX_AGE_S = 600
 #: Najdłuższy odstęp po kolejnych błędach: 30 s * 2^6 = 32 min.
@@ -77,13 +79,16 @@ def failure_wait(ex: Exception, fails: int) -> tuple[int, int]:
     return fails, 30 * 2**fails
 
 
-def tu_worker(builder: TUBuilder, out_path: Path, interval: int, shared: SharedTU) -> None:
+def tu_worker(
+    builder: TUBuilder, out_path: Path, alerts_path: Path, interval: int, shared: SharedTU
+) -> None:
     fails = 0
     while True:
         t0 = time.time()
         try:
             feed, info = builder.run_once(out_path)
             shared.put(feed)
+            info["requests"] += builder.run_alerts(alerts_path)
             fails, wait = 0, next_tu_wait(info, interval, dt.datetime.now(TZ))
         except Exception as ex:
             fails, wait = failure_wait(ex, fails)
@@ -102,7 +107,7 @@ def vp_worker(builder: VPBuilder, out_path: Path, interval: int, shared: SharedT
 
 
 def healthcheck() -> None:
-    """Healthcheck kontenera: kod 0, gdy pliki są świeże. TripUpdates sprawdzany tylko
+    """Healthcheck kontenera: kod 0, gdy pliki są świeże. TripUpdates i alerty sprawdzane tylko
     z kluczem API; inaczej cofnięty klucz zostawiałby kontener zdrowym, a plik
     z opóźnieniami starzałby się po cichu."""
     out = Path(os.environ["FEEDSODT_OUTPUT_DIR"]) / "rt"
@@ -112,7 +117,8 @@ def healthcheck() -> None:
 
     try:
         ok = fresh(VP_FILE, VP_STALE_S) and (
-            not os.environ.get("PKP_PLK_APIKEY", "").strip() or fresh(TU_FILE, TU_STALE_S)
+            not os.environ.get("PKP_PLK_APIKEY", "").strip()
+            or (fresh(TU_FILE, TU_STALE_S) and fresh(ALERTS_FILE, TU_STALE_S))
         )
     except OSError:  # brak pliku
         ok = False
@@ -131,11 +137,16 @@ def run_realtime(app: AppConfig) -> None:
         tu = TUBuilder(apikey, cfg["national"]["static"], cache_dir, cfg["static_refresh_at"])
         threading.Thread(
             target=tu_worker,
-            args=(tu, out_dir / TU_FILE, app.rt_tu_interval, shared),
+            args=(tu, out_dir / TU_FILE, out_dir / ALERTS_FILE, app.rt_tu_interval, shared),
             name="tu",
             daemon=True,
         ).start()
-        log.info("TripUpdates co %d s -> %s", app.rt_tu_interval, out_dir / TU_FILE)
+        log.info(
+            "TripUpdates i alerty co %d s -> %s, %s",
+            app.rt_tu_interval,
+            out_dir / TU_FILE,
+            out_dir / ALERTS_FILE,
+        )
     else:
         log.warning(
             "brak PKP_PLK_APIKEY: TripUpdates nie powstaje, VehiclePositions bierze zapasowy %s",
