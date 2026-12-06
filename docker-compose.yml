@@ -37,12 +37,12 @@ services:
       TZ: Europe/Warsaw
       FEEDSODT_RT_TU_INTERVAL: ${FEEDSODT_RT_TU_INTERVAL:-60}
       FEEDSODT_RT_VP_INTERVAL: ${FEEDSODT_RT_VP_INTERVAL:-30}
-      # Klucz API PKP PLK; bez niego nie ma TripUpdates (pozycje zostają).
+      # Klucz API PKP PLK; bez niego nie ma TripUpdates ani alertów (pozycje zostają).
       PKP_PLK_APIKEY: ${PKP_PLK_APIKEY:-}
     volumes:
       - ./gtfs:/data/gtfs
       - ./config:/app/config:ro
-    # Zdrowy = plik pozycji z ostatnich 10 minut, a z kluczem API także TripUpdates
+    # Zdrowy = plik pozycji z ostatnich 10 minut, a z kluczem API także TripUpdates i alerty
     # z ostatnich 40 (feedsodt/realtime/loop.py, healthcheck). Pierwszy przebieg pobiera
     # i wczytuje krajowy GTFS (26 MB), stąd start_period.
     healthcheck:

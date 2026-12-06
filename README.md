@@ -20,9 +20,10 @@ http://localhost:8090/gtfs/zkkm-gtfs.zip
 http://localhost:8090/gtfs/index.json
 http://localhost:8090/gtfs/rt/polish-trains-trip-updates.pb
 http://localhost:8090/gtfs/rt/polish-trains-vehicle-positions.pb
+http://localhost:8090/gtfs/rt/polish-trains-alerts.pb
 ```
 
-Dwa ostatnie to GTFS-RT kolei, odświeżany co kilkadziesiąt sekund
+Trzy ostatnie to GTFS-RT kolei, odświeżany co kilkadziesiąt sekund
 ([niżej](#realtime-kolei)).
 
 Port zmienisz przez `FEEDSODT_PORT` w pliku `.env` (domyślnie 8090, bo 8080 bywa zajęte).
@@ -377,14 +378,15 @@ wspólny rdzeń.
 ## Realtime kolei
 
 Usługa `realtime` (`python -m feedsodt realtime`, osobny kontener) co zadaną liczbę
-sekund zapisuje w `gtfs/rt/` dwa pliki GTFS-RT dla krajowego GTFS kolejowego
-[mkuran.pl](https://mkuran.pl/gtfs/) (`polish_trains.zip`). Oba używają jego `trip_id`
+sekund zapisuje w `gtfs/rt/` trzy pliki GTFS-RT dla krajowego GTFS kolejowego
+[mkuran.pl](https://mkuran.pl/gtfs/) (`polish_trains.zip`). Wszystkie używają jego `trip_id`
 i `start_date`, więc konsument łączy je z tym plikiem, nie z feedami przewoźników.
 
 | plik | co zawiera | skąd | odstęp |
 |---|---|---|---|
 | `polish-trains-trip-updates.pb` | opóźnienia, odwołania, objazdy pociągów z API, które jeszcze jadą albo dopiero skończyły | [Otwarte Dane Kolejowe PKP PLK](https://pdp-api.plk-sa.pl/) | `FEEDSODT_RT_TU_INTERVAL`, 60 s |
 | `polish-trains-vehicle-positions.pb` | pozycje pociągów KD, ŁKA i KMŁ | feedy GTFS-RT przewoźników w katalogu ODT | `FEEDSODT_RT_VP_INTERVAL`, 30 s |
+| `polish-trains-alerts.pb` | komunikaty o utrudnieniach (komunikacja zastępcza, awarie, przyczyny opóźnień) przy kursach i stacjach, których dotyczą | [Otwarte Dane Kolejowe PKP PLK](https://pdp-api.plk-sa.pl/) (`/disruptions`) | razem z TripUpdates |
 
 **Pozycje są prawdziwe**, z feedów przewoźników; nic nie jest interpolowane z rozkładu.
 Szacowana jest tylko pozycja oczekiwana kursu, którą rozstrzygamy, do którego kursu
@@ -402,7 +404,24 @@ a pozycje biorą przewidywane czasy z zapasowego feedu
 błędzie API pętla czeka coraz dłużej (do 32 min), a gdy dobowy limit zapytań nie starczy
 do północy, rozkłada resztę równo. Plik zostaje wtedy poprzedni; jego wiek mówi
 `header.timestamp`. Kontener jest „unhealthy", gdy plik pozycji ma ponad 10 minut,
-a z kluczem API także gdy TripUpdates ma ponad 40.
+a z kluczem API także gdy TripUpdates albo alerty mają ponad 40.
+
+**Alerty** (Service Alerts) powstają w tym samym przebiegu co TripUpdates, jednym
+zapytaniem więcej, z utrudnień od wczoraj do jutra. Utrudnienie PLK wymienia pary
+(kurs, stacja); każda trafia do alertu jako `informed_entity` z `trip_id`, `start_date`
+i `stop_id` z `stop_times.txt`. Planer ODT pokazuje taki alert i przy pociągu, i na
+stacji, a nie oznacza pociągów, których utrudnienie nie dotyczy. API nie podaje, od kiedy
+do kiedy utrudnienie obowiązuje, więc `active_period` to czas dotkniętych kursów; kurs
+wypada z alertu tak jak z TripUpdates, 10 minut po późniejszym z końców, rzeczywistym
+i rozkładowym, a alert razem z ostatnim kursem. Na stacji łączącej odcinki kursu
+(`_LEG0`, `_LEG1`) alert dostają oba odcinki. Nagłówek to
+pierwsze zdanie komunikatu (w komunikatach bez kodu typu, w formie „Miejsce. Przyczyna.
+…", dwa pierwsze), opis to cały komunikat. Część utrudnień ma zamiast treści sam kod
+typu (np. `utr_48`); wtedy nagłówkiem jest nazwa ze słownika typów, pobieranego raz
+dziennie. `cause` i `effect` tylko dla typów, których nazwa mówi to wprost (np. awaria →
+`TECHNICAL_PROBLEM`, komunikacja zastępcza → `MODIFIED_SERVICE`, tabela w
+`feedsodt/realtime/alerts.py`); reszta zostaje nieznana. Błąd alertów zostawia poprzedni
+plik i nie zatrzymuje TripUpdates.
 
 **Kursy zakończone znikają z TripUpdates**, jak każe
 [GTFS-RT Best Practices](https://gtfs.org/documentation/realtime/realtime-best-practices/):
@@ -419,7 +438,7 @@ więc zostaje najdłuższy niemalejący ciąg czasów kursu, a każdy czas spoza
 najbliższy sąsiedni i jest oznaczany jako prognoza (`uncertainty` 1). Liczbę poprawek
 podaje log przebiegu.
 
-Źródła danych i licencje: rozkład i realizacja kursów PKP Polskie Linie Kolejowe S.A.
+Źródła danych i licencje: rozkład, realizacja kursów i utrudnienia PKP Polskie Linie Kolejowe S.A.
 (regulamin API wymaga wskazania PLK jako źródła); logika TripUpdates przeniesiona
 z [PolishTrainsGTFS](https://github.com/MKuranowski/PolishTrainsGTFS) Mikołaja
 Kuranowskiego (MIT, `feedsodt/realtime/LICENSE.PolishTrainsGTFS`); zapasowe TripUpdates
@@ -447,9 +466,9 @@ docker compose logs -f realtime          # statystyki dopasowania co przebieg
 | `FEEDSODT_SHAPE_GPS_ACCURACY` | `50` | tolerancja map matchingu w metrach |
 | `FEEDSODT_OSM_FILE` | `./osm/poland-latest.osm.pbf` | wycinek OSM dla silników (`.env`, tylko compose) |
 | `TZ` | `Europe/Warsaw` | strefa czasowa harmonogramu |
-| `FEEDSODT_RT_TU_INTERVAL` | `60` | co ile sekund nowy TripUpdates kolei |
+| `FEEDSODT_RT_TU_INTERVAL` | `60` | co ile sekund nowy TripUpdates i alerty kolei |
 | `FEEDSODT_RT_VP_INTERVAL` | `30` | co ile sekund nowy VehiclePositions kolei |
-| `PKP_PLK_APIKEY` | pusty | klucz API PKP PLK; bez niego nie ma TripUpdates |
+| `PKP_PLK_APIKEY` | pusty | klucz API PKP PLK; bez niego nie ma TripUpdates ani alertów |
 
 Lokalnie wszystko ustawia `.env` (wzorzec: `.env.example`). Na produkcji
 `FEEDSODT_INTERVAL_DAYS`, `FEEDSODT_RUN_AT`, `FEEDSODT_RETRY_MINUTES`,
@@ -630,7 +649,7 @@ Testy **nie ruszają sieci** — budują sztuczne paczki GTFS w katalogu tymczas
 | `test_area.py` | test położenia w granicy, dziury w wielokątach, pary stacji po dwóch stronach rzeki granicznej |
 | `test_transform_odt.py` | barwy z tabeli i domyślne, dopasowanie po oznaczeniu linii, ODT jako wystawca, nienaruszalność pozostałych tabel, poprawność wersjonowanych tabel barw |
 | `test_transform_ska.py` | przeniesienie peronu ze `stop_headsign` do `stops.txt`, hierarchia stacja–peron, naprawa współrzędnych 0,0, kierunkowskaz i kierunek jazdy |
-| `test_realtime.py` | TripUpdates z API PLK: dopasowanie po identyfikatorach i po numerze, przesunięcie dnia, odwołania, objazdy; pozycje: wybór kursu w oknie czasowym, odwołane kursy, dopasowanie zapasowe tylko jednoznaczne; odstępy pętli przy błędach i dobowym limicie |
+| `test_realtime.py` | TripUpdates z API PLK: dopasowanie po identyfikatorach i po numerze, przesunięcie dnia, odwołania, objazdy; alerty: selektory kurs+stacja, okres ważności, nagłówki, przyczyna z kodu, zakończone kursy; pozycje: wybór kursu w oknie czasowym, odwołane kursy, dopasowanie zapasowe tylko jednoznaczne; odstępy pętli przy błędach i dobowym limicie |
 | `test_deploy.py` | `.env` wydania: zapis ze zmiennych GitHuba, odrzucanie ustawień hosta, pierwszeństwo pliku hosta; zmienne wydania docierają do fetchera; pliki pobierane przez serwer istnieją |
 | `test_protect_main_hook.py` | hook Claude Code, który nie pozwala commitować ani pushować na `main` i pyta przed pushem taga `v*` |
 

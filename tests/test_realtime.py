@@ -1,7 +1,7 @@
-"""GTFS-RT kolei (feedsodt/realtime): TripUpdates z API PLK i dopasowanie pozycji.
+"""GTFS-RT kolei (feedsodt/realtime): TripUpdates i alerty z API PLK, dopasowanie pozycji.
 
 Bez sieci: krajowy GTFS to mała sztuczna paczka w tmp_path, odpowiedzi API to słowniki
-w kształcie /operations/shortened.
+w kształcie /operations/shortened i /disruptions/shortened.
 """
 
 import datetime as dt
@@ -399,7 +399,7 @@ def test_vehicle_positions_survive_a_fallback_tu_outage(national_zip, tmp_path, 
     assert out.exists()
 
 
-def test_healthcheck_watches_trip_updates_only_with_a_key(tmp_path, monkeypatch):
+def test_healthcheck_watches_trip_updates_and_alerts_only_with_a_key(tmp_path, monkeypatch):
     import os
     import time
 
@@ -420,6 +420,12 @@ def test_healthcheck_watches_trip_updates_only_with_a_key(tmp_path, monkeypatch)
     assert code() == 0
     monkeypatch.setenv("PKP_PLK_APIKEY", "x")
     assert code() == 1  # TripUpdates stoi
+    alerts = tmp_path / "rt" / loop.ALERTS_FILE
+    tu.write_bytes(b"")
+    alerts.write_bytes(b"")
+    assert code() == 0
+    os.utime(alerts, (old, old))
+    assert code() == 1  # alerty stoją
     vp.unlink()
     monkeypatch.delenv("PKP_PLK_APIKEY")
     assert code() == 1  # brak pozycji
@@ -431,3 +437,157 @@ def test_shared_tu_expires():
     shared.put(feed)
     assert shared.fresh() is feed
     assert shared.fresh(now=shared.at + loop.TU_MAX_AGE_S + 1) is None
+
+
+# ───────────────────────── alerty ─────────────────────────
+
+
+def _pair(sid, oid, seq, od="2026-11-18"):
+    return {"sid": sid, "oid": oid, "od": od, "stid": 0, "seq": seq}
+
+
+def test_alert_selects_trip_stops_by_sequence_and_spans_their_trips(national_zip):
+    from feedsodt.realtime.alerts import build_alerts, to_feed
+
+    stats = defaultdict(int)
+    ds = [
+        {
+            "id": 7,
+            "tc": "utr_32",
+            "msg": "Na odcinku od stacji A do stacji C obowiązuje komunikacja zastępcza.",
+            # para 2 dwa razy (API potrafi powtórzyć), kurs 1236 na stacji C,
+            # kurs spoza GTFS i stacja spoza kursu pomijane
+            "ar": [_pair(100, 1, 2), _pair(100, 1, 2), _pair(101, 1, 3), _pair(999, 9, 1),
+                   _pair(100, 1, 9)],
+        }
+    ]
+    [alert] = build_alerts(_plk_static(national_zip), ds, {}, _at(7, 0), stats)
+    assert alert["selectors"] == [("PLK_KS_100_1", D, "2000"), ("PLK_KS_101_1", D, "3000")]
+    assert (alert["start"], alert["end"]) == (day_base(D), _at(11, 0))
+    assert stats["alert: para niedopasowana"] == 2
+
+    feed = to_feed([alert], 1)
+    a = feed.entity[0].alert
+    assert feed.entity[0].id == "7"
+    assert a.effect == rt.Alert.MODIFIED_SERVICE and not a.HasField("cause")
+    assert a.header_text.translation[0].text == ds[0]["msg"]
+    assert a.header_text.translation[0].language == "pl"
+    assert not a.description_text.translation  # nagłówek to cały komunikat
+    sel = a.informed_entity[1]
+    assert (sel.trip.trip_id, sel.trip.start_date, sel.stop_id) == ("PLK_KS_101_1", D, "3000")
+
+
+def test_alert_texts_code_only_and_free_text():
+    from feedsodt.realtime.alerts import texts
+
+    types = {"utr_48": "Kolizja ze zwierzętami"}
+    assert texts("utr_48", False, types) == ("Kolizja ze zwierzętami", "")
+    assert texts("utr_77", False, types) == ("utr_77", "")  # kod spoza słownika
+    free = "Łochów - Tłuszcz.  Wypadek z udziałem zwierzyny. Mogą wystąpić opóźnienia."
+    assert texts(free, False, types) == (
+        "Łochów - Tłuszcz. Wypadek z udziałem zwierzyny.",
+        "Łochów - Tłuszcz. Wypadek z udziałem zwierzyny. Mogą wystąpić opóźnienia.",
+    )
+    typed = "Na odcinku od stacji A do stacji B pociąg został odwołany. Wprowadzono ZKA."
+    assert texts(typed, True, types)[0] == "Na odcinku od stacji A do stacji B pociąg został odwołany."
+
+
+def test_alert_cause_from_code_in_message(national_zip):
+    from feedsodt.realtime.alerts import build_alerts
+
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(100, 1, 1)]}]
+    [alert] = build_alerts(_plk_static(national_zip), ds, {}, _at(7, 0), defaultdict(int))
+    assert alert["cause"] == rt.Alert.ACCIDENT and alert["effect"] is None
+
+
+def test_alert_drops_finished_trips_then_the_alert(national_zip):
+    from feedsodt.realtime.alerts import FINISHED_GRACE_S, build_alerts
+
+    static = _plk_static(national_zip)
+    ds = [{"id": 1, "tc": "utr_32", "msg": "x.", "ar": [_pair(100, 1, 1), _pair(101, 1, 1)]}]
+    grace = FINISHED_GRACE_S // 60
+
+    def selected(now):
+        found = build_alerts(static, ds, {}, now, defaultdict(int))
+        return [t for a in found for t, _, _ in a["selectors"]]
+
+    # KS 1234 do 09:00, KS 1236 do 11:00
+    assert selected(_at(9, grace - 1)) == ["PLK_KS_100_1", "PLK_KS_101_1"]
+    assert selected(_at(9, grace + 1)) == ["PLK_KS_101_1"]
+    assert selected(_at(11, grace + 1)) == []
+
+
+
+def test_alert_keeps_a_delayed_trip_until_its_actual_end(national_zip):
+    from feedsodt.realtime.alerts import FINISHED_GRACE_S, build_alerts
+
+    static = _plk_static(national_zip)
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(100, 1, 3)]}]
+    late = _at(10, 0)  # KS 1234 rozkładowo do 09:00, przyjechał o 10:00
+    now = late + FINISHED_GRACE_S - 60
+    assert build_alerts(static, ds, {}, now, defaultdict(int)) == []
+    [alert] = build_alerts(static, ds, {}, now, defaultdict(int), {("PLK_KS_100_1", D): late})
+    assert alert["end"] == late
+
+
+def test_alert_names_both_legs_at_the_joining_station():
+    from feedsodt.realtime.alerts import build_alerts
+    from feedsodt.realtime.plk import Stop
+
+    class Static:
+        trip_ = {
+            "gtfs_date": DAY,
+            "st": [
+                Stop(1, 1, "T_LEG0", "1", "", "", "1_RAIL"),
+                Stop(2, 2, "T_LEG0", "2", "", "", "2_RAIL_1"),
+                Stop(3, 2, "T_LEG1", "2", "", "", "2_RAIL_2"),
+                Stop(4, 3, "T_LEG1", "3", "", "", "3_RAIL"),
+            ],
+        }
+
+        def trip(self, sid, oid, od):
+            return self.trip_, "id"
+
+        def end_at(self, tid, start_date):
+            return day_base(start_date) + 86_000
+
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(1, 1, 2)]}]
+    [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
+    assert alert["selectors"] == [("T_LEG0", D, "2_RAIL_1"), ("T_LEG1", D, "2_RAIL_2")]
+
+
+def test_alert_header_does_not_split_at_abbreviations():
+    from feedsodt.realtime.alerts import texts
+
+    msg = "Warszawa Gdańska. Opóźnienia ok. 20 minut. Pociągi przez st. Warszawa Centralna."
+    assert texts(msg, False, {})[0] == "Warszawa Gdańska. Opóźnienia ok. 20 minut."
+
+
+def test_alerts_builder_keeps_the_file_on_error_and_fetches_types_once(national_zip, tmp_path):
+    from feedsodt.realtime.alerts import AlertsBuilder
+    from feedsodt.realtime.plk import RateLimited
+
+    class Api:
+        calls, fail = [], None
+
+        def disruptions(self, d_from, d_to, dictionaries=False):
+            self.calls.append(dictionaries)
+            if self.fail:
+                raise self.fail
+            return {"ds": [], "dt": {"utr_48": "Kolizja"} if dictionaries else None}
+
+    class Tu:
+        api, static, actual_end = Api(), _plk_static(national_zip), {}
+
+    alerts, out = AlertsBuilder(Tu()), tmp_path / "alerts.pb"
+    alerts.run_once(out)
+    alerts.run_once(out)
+    assert Tu.api.calls == [True, False]  # słownik raz dziennie
+    assert alerts.types == {"utr_48": "Kolizja"}
+    out.write_bytes(b"poprzedni")
+    Tu.api.fail = RuntimeError("HTTP 500")
+    alerts.run_once(out)  # błąd alertów nie wychodzi do pętli TU
+    assert out.read_bytes() == b"poprzedni"
+    Tu.api.fail = RateLimited("429")
+    with pytest.raises(RateLimited):  # limit wspólny z TU: pętla ma odczekać
+        alerts.run_once(out)

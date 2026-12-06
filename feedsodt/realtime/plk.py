@@ -22,10 +22,12 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+import sys
 import time
 import zipfile
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 import requests
 from google.transit import gtfs_realtime_pb2 as rt
@@ -87,6 +89,19 @@ def numbers_of(row):
 
 
 # ───────────────────────── statyczny GTFS (mkuran) ─────────────────────────
+class Stop(NamedTuple):
+    """Postój kursu PLK: sekwencje GTFS i PLK, trip_id (odcinek), kanoniczna stacja do
+    porównań z API, peron i tor, stop_id ze stop_times.txt."""
+
+    gseq: int
+    pseq: int
+    tid: str
+    station: str
+    platform: str
+    track: str
+    stop_id: str
+
+
 class PlkStatic:
     """Indeks kursów PLK_* z polish_trains.zip na kilka dni wokół dziś."""
 
@@ -170,13 +185,14 @@ class PlkStatic:
                 )
                 station = r["stop_id"].split("_", 1)[0]
                 st_by_tid[tid].append(
-                    (
+                    Stop(
                         int(r["stop_sequence"]),
                         int(r["plk_sequence"]),
                         tid,
                         self.canon.get(station, station),
                         r.get("platform", ""),
                         r.get("track", ""),
+                        sys.intern(r["stop_id"]),  # kilka tysięcy różnych na setki tysięcy
                     )
                 )
             for tid, keys in tid_keys.items():
@@ -184,7 +200,7 @@ class PlkStatic:
                     self.trips[k]["st"].extend(st_by_tid.get(tid, []))
             for t in self.trips.values():
                 t["st"].sort()
-                t["stop_ids"] = {s[3] for s in t["st"]}
+                t["stop_ids"] = {s.station for s in t["st"]}
 
         # agencja + numer + data PLK -> kurs (niejednoznaczne = None)
         self.by_number = {}
@@ -199,6 +215,10 @@ class PlkStatic:
             len(self.trips),
             ", ".join(d.isoformat() for d in sorted(plk_dates)),
         )
+
+    def end_at(self, tid, start_date):
+        """Rozkładowy koniec kursu (unix) w dniu GTFS start_date (YYYYMMDD)."""
+        return day_base(start_date) + self.end.get(tid, 0)
 
     def contains(self, d):
         return self.feed_start <= d <= self.feed_end
@@ -266,6 +286,17 @@ class PlkApi:
             if not (o.get("pg") or {}).get("hn"):
                 return ts, trains
         raise RuntimeError(f"operacje zajmują więcej niż {MAX_PAGES} stron")
+
+    def disruptions(self, d_from, d_to, dictionaries=False):
+        return self.get(
+            "/disruptions/shortened",
+            {
+                "dateFrom": d_from.isoformat(),
+                "dateTo": d_to.isoformat(),
+                "dictionaries": str(dictionaries).lower(),
+                "carriersExclude": f"WKD,{int(time.time())}",  # jak w operations()
+            },
+        )
 
     def schedules_shortened(self, d_from, d_to):
         return self.get(
@@ -389,7 +420,7 @@ def build_updates(static, trains, stats):
 
         by_psn = {s.get("psn"): s for s in stops}
         ups = {t: base(t) for t in tids}
-        for gseq, pseq, tid, _sid, platform, track in trip["st"]:
+        for gseq, pseq, tid, _sid, platform, track, _stop in trip["st"]:
             s = by_psn.get(pseq)
             if s is None:
                 continue
@@ -411,6 +442,12 @@ def build_updates(static, trains, stats):
     return out
 
 
+def last_time(update):
+    """Ostatni czas (unix) w aktualizacji kursu; 0, gdy nie ma czasów (odwołany)."""
+    times = (t for s in update["stop_times"] for t in (s.get("arrival"), s.get("departure")))
+    return max((t for t in times if t), default=0)
+
+
 def drop_finished(static, updates, now, stats):
     """Bez kursów, które przestały być istotne dla pasażera.
 
@@ -422,9 +459,8 @@ def drop_finished(static, updates, now, stats):
     API PLK oddaje dwa dni wstecz, więc bez tego ok. 98% pliku to kursy zakończone."""
     out, cutoff = [], now - FINISHED_GRACE_S
     for u in updates:
-        times = [t for s in u["stop_times"] for t in (s.get("arrival"), s.get("departure")) if t]
-        scheduled = day_base(u["start_date"]) + static.end.get(u["trip_id"], 0)
-        if max(times, default=0) < cutoff and scheduled < cutoff:
+        scheduled = static.end_at(u["trip_id"], u["start_date"])
+        if last_time(u) < cutoff and scheduled < cutoff:
             stats["kurs zakończony (pominięty)"] += 1
             continue
         out.append(u)
@@ -468,6 +504,9 @@ class TUBuilder:
         self.api = PlkApi(apikey)
         self.static_url, self.cache, self.refresh_at = static_url, cache_dir, static_refresh_at
         self.static, self.static_key, self.alt_at = None, None, 0.0
+        #: (trip_id, start_date) -> rzeczywisty koniec z ostatniego TU; alerty trzymają
+        #: opóźniony kurs tak długo jak TripUpdates
+        self.actual_end = {}
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     def ensure_static(self):
@@ -511,6 +550,7 @@ class TUBuilder:
         updates = drop_finished(self.static, build_updates(self.static, trains, stats), now, stats)
         feed = to_feed(updates, parse_local(ts) if ts else now)
         write_feed(feed, out_path)
+        self.actual_end = {(u["trip_id"], u["start_date"]): last_time(u) for u in updates}
         info = {
             "trains": len(trains),
             "entities": len(feed.entity),

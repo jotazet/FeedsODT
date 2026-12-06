@@ -1,0 +1,191 @@
+"""GTFS-RT Service Alerts kolei z API PKP PLK (/disruptions) dla krajowego GTFS mkuran.pl.
+
+Utrudnienie PLK podaje pary (kurs, stacja) w affectedRoutes; każda para to jeden
+informed_entity z trip_id, start_date i stop_id. W planerze ODT taki selektor
+(StopOnTrip) liczy się i dla kursu, i dla stacji, więc alerty stacyjne nie potrzebują
+osobnych selektorów: te oznaczałyby też pociągi, których utrudnienie nie dotyczy.
+
+API nie podaje okresu ważności utrudnienia, tylko daty kursów. active_period to więc
+czas dotkniętych kursów, które jeszcze nie skończyły: od początku dnia rozkładowego
+najwcześniejszego do rozkładowego końca najpóźniejszego. Bez tego jutrzejsza komunikacja
+zastępcza byłaby aktywna już dziś. Kurs wypada z alertu tak jak z TripUpdates
+(FINISHED_GRACE_S), alert razem z ostatnim kursem; inaczej ok. 2/3 selektorów to kursy
+z wczoraj.
+
+Przyczyna i skutek tylko tam, gdzie wynikają wprost z nazwy typu w słowniku API;
+reszta zostaje UNKNOWN. Treść komunikatu: PKP Polskie Linie Kolejowe S.A.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import re
+import time
+from collections import defaultdict
+from pathlib import Path
+
+from google.transit import gtfs_realtime_pb2 as rt
+
+from .plk import FINISHED_GRACE_S, RateLimited, TUBuilder, ymd
+from .vehicles import TZ, day_base, write_feed
+
+log = logging.getLogger(__name__)
+
+A = rt.Alert
+_CAUSES = {
+    A.ACCIDENT: (1, 2, 3, 48, 71, 72),
+    A.WEATHER: (7, 8, 61),
+    A.TECHNICAL_PROBLEM: (10, 11, 12, 13, 15, 37, 38, 39, 40, 41, 42, 43, 62, 74),
+    A.STRIKE: (30, 35, 60),
+    A.MEDICAL_EMERGENCY: (45,),
+    A.POLICE_ACTIVITY: (46,),
+    A.CONSTRUCTION: (23,),
+    A.MAINTENANCE: (19, 20),
+}
+CAUSE = {f"utr_{n:02d}": cause for cause, ns in _CAUSES.items() for n in ns}
+EFFECT = {
+    "utr_31": A.MODIFIED_SERVICE,  # odwołany na odcinku, komunikacja zastępcza
+    "utr_32": A.MODIFIED_SERVICE,  # komunikacja zastępcza na odcinku
+    "utr_98": A.NO_SERVICE,  # stacja odwołana
+    "utr_99": A.NO_SERVICE,  # odwołany na odcinku
+}
+CODE_RE = re.compile(r"^utr_[0-9]+$")
+#: Koniec zdania: kropka i spacja, ale nie po skrótach z komunikatów PLK („przez st. Warszawa").
+SENTENCE_RE = re.compile(r"(?<=\.)(?<!\bst\.)(?<!\bok\.)(?<!\bnr\.)(?<!\bul\.)(?<!\bgodz\.) ")
+#: Ponowna próba pobrania słownika typów (ok. 1 MB) po błędzie, nie co przebieg.
+TYPES_RETRY_S = 3600
+
+
+def texts(message, typed, types):
+    """(nagłówek, opis). Część komunikatów to sam kod typu (np. 'utr_48'): wtedy
+    nagłówkiem jest nazwa ze słownika, bez opisu. Komunikat z kodem typu (np. komunikacja
+    zastępcza) zaczyna się zdaniem, które mówi wszystko; komunikat bez kodu to
+    „Miejsce. Przyczyna. Skutki...", więc nagłówkiem są dwa pierwsze zdania."""
+    message = " ".join(message.split())  # API wstawia czasem po dwie spacje
+    if CODE_RE.match(message):
+        return types.get(message, message), ""
+    header = " ".join(SENTENCE_RE.split(message)[: 1 if typed else 2])
+    return header, ("" if header == message else message)
+
+
+def build_alerts(static, disruptions, types, now, stats, actual_end=None):
+    """Lista słowników alertu z /disruptions/shortened (pole ds), posortowana po id.
+    actual_end: (trip_id, start_date) -> rzeczywisty koniec kursu z TripUpdates; kurs
+    opóźniony zostaje w alercie do późniejszego z końców, tak jak w TripUpdates."""
+    actual_end = actual_end or {}
+    by_pseq = {}  # id(kurs) -> pseq -> postoje; stacja łącząca odcinki jest w obu
+    out = []
+    for d in disruptions:
+        message = (d.get("msg") or "").strip()
+        code = d.get("tc") or (message if CODE_RE.match(message) else "")
+        selectors, ends = set(), {}
+        for r in d.get("ar") or []:
+            try:
+                od = ymd(r["od"])
+            except (KeyError, ValueError):
+                stats["alert: błędna para"] += 1
+                continue
+            trip, _how = static.trip(r.get("sid"), r.get("oid"), od)
+            if trip is None:
+                stats["alert: para niedopasowana"] += 1
+                continue
+            index = by_pseq.get(id(trip))
+            if index is None:
+                index = by_pseq[id(trip)] = defaultdict(list)
+                for s in trip["st"]:
+                    index[s.pseq].append(s)
+            stops = index.get(r.get("seq"))
+            if not stops:
+                stats["alert: para niedopasowana"] += 1
+                continue
+            date = f"{trip['gtfs_date']:%Y%m%d}"
+            for stop in stops:
+                end = max(static.end_at(stop.tid, date), actual_end.get((stop.tid, date), 0))
+                if end < now - FINISHED_GRACE_S:
+                    stats["alert: kurs zakończony"] += 1
+                    continue
+                selectors.add((stop.tid, date, stop.stop_id))
+                ends[date] = max(ends.get(date, 0), end)
+        if not selectors:
+            stats["alert bez trwających kursów"] += 1
+            continue
+        header, description = texts(message, bool(d.get("tc")), types)
+        out.append(
+            {
+                "id": str(d["id"]),
+                "header": header,
+                "description": description,
+                "cause": CAUSE.get(code),
+                "effect": EFFECT.get(code),
+                "start": day_base(min(ends)),
+                "end": max(ends.values()),
+                "selectors": sorted(selectors),
+            }
+        )
+        stats["alert"] += 1
+    return sorted(out, key=lambda a: a["id"])
+
+
+def to_feed(alerts, ts):
+    m = rt.FeedMessage()
+    m.header.gtfs_realtime_version = "2.0"
+    m.header.incrementality = rt.FeedHeader.FULL_DATASET
+    m.header.timestamp = ts
+    for a in alerts:
+        e = m.entity.add()
+        e.id = a["id"]
+        al = e.alert
+        p = al.active_period.add()
+        p.start, p.end = a["start"], a["end"]
+        for trip_id, start_date, stop_id in a["selectors"]:
+            sel = al.informed_entity.add()
+            sel.trip.trip_id, sel.trip.start_date = trip_id, start_date
+            sel.stop_id = stop_id
+        if a["cause"] is not None:
+            al.cause = a["cause"]
+        if a["effect"] is not None:
+            al.effect = a["effect"]
+        al.header_text.translation.add(text=a["header"], language="pl")
+        if a["description"]:
+            al.description_text.translation.add(text=a["description"], language="pl")
+    return m
+
+
+class AlertsBuilder:
+    """Alerty w przebiegu TU: ten sam klient API (odstępy, limit) i statyczny GTFS."""
+
+    def __init__(self, tu: TUBuilder):
+        self.tu = tu
+        self.types, self.types_day = {}, None  # słownik typów utrudnień, raz dziennie
+        self.types_try = 0.0
+
+    def run_once(self, out_path: Path) -> None:
+        """Po TUBuilder.run_once. Błąd inny niż limit zostawia poprzedni plik i nie
+        zatrzymuje TU; plik, który się starzeje, wyłapuje healthcheck."""
+        try:
+            today = dt.datetime.now(TZ).date()
+            days = (today - dt.timedelta(days=1), today + dt.timedelta(days=1))
+            # Słowniki to ok. 1 MB (głównie nazwy stacji), samo ds ok. 130 kB.
+            fresh_types = self.types_day != today and time.time() - self.types_try >= TYPES_RETRY_S
+            if fresh_types:
+                self.types_try = time.time()
+            r = self.tu.api.disruptions(*days, dictionaries=fresh_types)
+            if fresh_types:
+                self.types, self.types_day = r.get("dt") or self.types, today
+            ds = r.get("ds") or []
+            stats = defaultdict(int)
+            now = int(time.time())
+            found = build_alerts(self.tu.static, ds, self.types, now, stats, self.tu.actual_end)
+            feed = to_feed(found, now)
+            write_feed(feed, out_path)
+            log.info(
+                "alerty: %d utrudnień z API -> %d encji; %s",
+                len(ds),
+                len(feed.entity),
+                dict(stats),
+            )
+        except RateLimited:
+            raise
+        except Exception as ex:
+            log.error("błąd alertów: %r", ex)
