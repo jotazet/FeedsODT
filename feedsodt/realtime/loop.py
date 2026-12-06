@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from ..config import AppConfig, load_realtime
+from .alerts import AlertsBuilder
 from .plk import TUBuilder
 from .vehicles import TZ, VPBuilder
 
@@ -80,15 +81,23 @@ def failure_wait(ex: Exception, fails: int) -> tuple[int, int]:
 
 
 def tu_worker(
-    builder: TUBuilder, out_path: Path, alerts_path: Path, interval: int, shared: SharedTU
+    builder: TUBuilder,
+    alerts: AlertsBuilder,
+    out_path: Path,
+    alerts_path: Path,
+    interval: int,
+    shared: SharedTU,
 ) -> None:
     fails = 0
     while True:
         t0 = time.time()
         try:
+            req0 = builder.api.requests
             feed, info = builder.run_once(out_path)
             shared.put(feed)
-            info["requests"] += builder.run_alerts(alerts_path)
+            alerts.run_once(alerts_path)
+            # cały przebieg, z alertami i tablicą zapasową; limity po ostatnim zapytaniu
+            info.update(requests=builder.api.requests - req0, limits=dict(builder.api.limits))
             fails, wait = 0, next_tu_wait(info, interval, dt.datetime.now(TZ))
         except Exception as ex:
             fails, wait = failure_wait(ex, fails)
@@ -137,7 +146,14 @@ def run_realtime(app: AppConfig) -> None:
         tu = TUBuilder(apikey, cfg["national"]["static"], cache_dir, cfg["static_refresh_at"])
         threading.Thread(
             target=tu_worker,
-            args=(tu, out_dir / TU_FILE, out_dir / ALERTS_FILE, app.rt_tu_interval, shared),
+            args=(
+                tu,
+                AlertsBuilder(tu),
+                out_dir / TU_FILE,
+                out_dir / ALERTS_FILE,
+                app.rt_tu_interval,
+                shared,
+            ),
             name="tu",
             daemon=True,
         ).start()

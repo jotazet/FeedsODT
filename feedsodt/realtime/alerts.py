@@ -7,8 +7,10 @@ osobnych selektorów: te oznaczałyby też pociągi, których utrudnienie nie do
 
 API nie podaje okresu ważności utrudnienia, tylko daty kursów. active_period to więc
 czas dotkniętych kursów, które jeszcze nie skończyły: od początku dnia rozkładowego
-najwcześniejszego do rozkładowego końca najpóźniejszego. Bez tego jutrzejsza komunikacja zastępcza byłaby
-aktywna już dziś.
+najwcześniejszego do rozkładowego końca najpóźniejszego. Bez tego jutrzejsza komunikacja
+zastępcza byłaby aktywna już dziś. Kurs wypada z alertu tak jak z TripUpdates
+(FINISHED_GRACE_S), alert razem z ostatnim kursem; inaczej ok. 2/3 selektorów to kursy
+z wczoraj.
 
 Przyczyna i skutek tylko tam, gdzie wynikają wprost z nazwy typu w słowniku API;
 reszta zostaje UNKNOWN. Treść komunikatu: PKP Polskie Linie Kolejowe S.A.
@@ -17,15 +19,18 @@ reszta zostaje UNKNOWN. Treść komunikatu: PKP Polskie Linie Kolejowe S.A.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import re
+import time
+from collections import defaultdict
+from pathlib import Path
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from .vehicles import day_base
+from .plk import FINISHED_GRACE_S, RateLimited, TUBuilder, ymd
+from .vehicles import TZ, day_base, write_feed
 
-#: Jak FINISHED_GRACE_S w plk.py: kurs wypada z alertu 10 min po rozkładowym końcu, alert
-#: razem z ostatnim kursem. Inaczej ok. 2/3 selektorów to kursy z wczoraj (dateFrom).
-FINISHED_GRACE_S = 600
+log = logging.getLogger(__name__)
 
 A = rt.Alert
 _CAUSES = {
@@ -67,28 +72,28 @@ def build_alerts(static, disruptions, types, now, stats):
     for d in disruptions:
         message = (d.get("msg") or "").strip()
         code = d.get("tc") or (message if CODE_RE.match(message) else "")
-        selectors, start = set(), None
+        selectors, ends = set(), {}
         for r in d.get("ar") or []:
             try:
-                od = dt.date.fromisoformat(r["od"][:10])
+                od = ymd(r["od"])
             except (KeyError, ValueError):
                 stats["alert: błędna para"] += 1
                 continue
             trip, _how = static.trip(r.get("sid"), r.get("oid"), od)
-            stop = trip and next((s for s in trip["st"] if s[1] == r.get("seq")), None)
+            stop = trip and next((s for s in trip["st"] if s.pseq == r.get("seq")), None)
             if not stop:
                 stats["alert: para niedopasowana"] += 1
                 continue
-            base = day_base(f"{trip['gtfs_date']:%Y%m%d}")
-            if base + static.end.get(stop[2], 0) < now - FINISHED_GRACE_S:
+            date = f"{trip['gtfs_date']:%Y%m%d}"
+            end = static.end_at(stop.tid, date)
+            if end < now - FINISHED_GRACE_S:
                 stats["alert: kurs zakończony"] += 1
                 continue
-            selectors.add((stop[2], f"{trip['gtfs_date']:%Y%m%d}", stop[6]))
-            start = base if start is None else min(start, base)
+            selectors.add((stop.tid, date, stop.stop_id))
+            ends[date] = max(ends.get(date, 0), end)
         if not selectors:
             stats["alert bez trwających kursów"] += 1
             continue
-        end = max(day_base(d) + static.end.get(t, 0) for t, d, _ in selectors)
         header, description = texts(message, bool(d.get("tc")), types)
         out.append(
             {
@@ -97,8 +102,8 @@ def build_alerts(static, disruptions, types, now, stats):
                 "description": description,
                 "cause": CAUSE.get(code),
                 "effect": EFFECT.get(code),
-                "start": start,
-                "end": end,
+                "start": day_base(min(ends)),
+                "end": max(ends.values()),
                 "selectors": sorted(selectors),
             }
         )
@@ -129,3 +134,38 @@ def to_feed(alerts, ts):
         if a["description"]:
             al.description_text.translation.add(text=a["description"], language="pl")
     return m
+
+
+class AlertsBuilder:
+    """Alerty w przebiegu TU: ten sam klient API (odstępy, limit) i statyczny GTFS."""
+
+    def __init__(self, tu: TUBuilder):
+        self.tu = tu
+        self.types, self.types_day = {}, None  # słownik typów utrudnień, raz dziennie
+
+    def run_once(self, out_path: Path) -> None:
+        """Po TUBuilder.run_once. Błąd inny niż limit zostawia poprzedni plik i nie
+        zatrzymuje TU; plik, który się starzeje, wyłapuje healthcheck."""
+        try:
+            today = dt.datetime.now(TZ).date()
+            days = (today - dt.timedelta(days=1), today + dt.timedelta(days=1))
+            # Słowniki to ok. 1 MB (głównie nazwy stacji), samo ds ok. 130 kB.
+            fresh_types = self.types_day != today
+            r = self.tu.api.disruptions(*days, dictionaries=fresh_types)
+            if fresh_types:
+                self.types, self.types_day = r.get("dt") or self.types, today
+            ds = r.get("ds") or []
+            stats = defaultdict(int)
+            now = int(time.time())
+            feed = to_feed(build_alerts(self.tu.static, ds, self.types, now, stats), now)
+            write_feed(feed, out_path)
+            log.info(
+                "alerty: %d utrudnień z API -> %d encji; %s",
+                len(ds),
+                len(feed.entity),
+                dict(stats),
+            )
+        except RateLimited:
+            raise
+        except Exception as ex:
+            log.error("błąd alertów: %r", ex)

@@ -22,16 +22,17 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+import sys
 import time
 import zipfile
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 import requests
 from google.transit import gtfs_realtime_pb2 as rt
 
 from ..http import USER_AGENT
-from . import alerts
 from .vehicles import TZ, cached, day_base, gsecs, write_feed, zip_csv
 
 log = logging.getLogger(__name__)
@@ -88,6 +89,19 @@ def numbers_of(row):
 
 
 # ───────────────────────── statyczny GTFS (mkuran) ─────────────────────────
+class Stop(NamedTuple):
+    """Postój kursu PLK: sekwencje GTFS i PLK, trip_id (odcinek), kanoniczna stacja do
+    porównań z API, peron i tor, stop_id ze stop_times.txt."""
+
+    gseq: int
+    pseq: int
+    tid: str
+    station: str
+    platform: str
+    track: str
+    stop_id: str
+
+
 class PlkStatic:
     """Indeks kursów PLK_* z polish_trains.zip na kilka dni wokół dziś."""
 
@@ -171,14 +185,14 @@ class PlkStatic:
                 )
                 station = r["stop_id"].split("_", 1)[0]
                 st_by_tid[tid].append(
-                    (
+                    Stop(
                         int(r["stop_sequence"]),
                         int(r["plk_sequence"]),
                         tid,
                         self.canon.get(station, station),
                         r.get("platform", ""),
                         r.get("track", ""),
-                        r["stop_id"],
+                        sys.intern(r["stop_id"]),  # kilka tysięcy różnych na setki tysięcy
                     )
                 )
             for tid, keys in tid_keys.items():
@@ -186,7 +200,7 @@ class PlkStatic:
                     self.trips[k]["st"].extend(st_by_tid.get(tid, []))
             for t in self.trips.values():
                 t["st"].sort()
-                t["stop_ids"] = {s[3] for s in t["st"]}
+                t["stop_ids"] = {s.station for s in t["st"]}
 
         # agencja + numer + data PLK -> kurs (niejednoznaczne = None)
         self.by_number = {}
@@ -201,6 +215,10 @@ class PlkStatic:
             len(self.trips),
             ", ".join(d.isoformat() for d in sorted(plk_dates)),
         )
+
+    def end_at(self, tid, start_date):
+        """Rozkładowy koniec kursu (unix) w dniu GTFS start_date (YYYYMMDD)."""
+        return day_base(start_date) + self.end.get(tid, 0)
 
     def contains(self, d):
         return self.feed_start <= d <= self.feed_end
@@ -436,7 +454,7 @@ def drop_finished(static, updates, now, stats):
     out, cutoff = [], now - FINISHED_GRACE_S
     for u in updates:
         times = [t for s in u["stop_times"] for t in (s.get("arrival"), s.get("departure")) if t]
-        scheduled = day_base(u["start_date"]) + static.end.get(u["trip_id"], 0)
+        scheduled = static.end_at(u["trip_id"], u["start_date"])
         if max(times, default=0) < cutoff and scheduled < cutoff:
             stats["kurs zakończony (pominięty)"] += 1
             continue
@@ -481,7 +499,6 @@ class TUBuilder:
         self.api = PlkApi(apikey)
         self.static_url, self.cache, self.refresh_at = static_url, cache_dir, static_refresh_at
         self.static, self.static_key, self.alt_at = None, None, 0.0
-        self.types, self.types_day = {}, None  # słownik typów utrudnień, raz dziennie
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     def ensure_static(self):
@@ -540,32 +557,3 @@ class TUBuilder:
         )
         log.info("  %s", dict(stats))
         return feed, info
-
-    def run_alerts(self, out_path: Path) -> int:
-        """Alerty z /disruptions po run_once (ten sam statyczny GTFS). Zwraca liczbę
-        zapytań. Błąd inny niż limit zostawia poprzedni plik i nie zatrzymuje TU."""
-        req0 = self.api.requests
-        try:
-            today = dt.datetime.now(TZ).date()
-            days = (today - dt.timedelta(days=1), today + dt.timedelta(days=1))
-            # Słowniki to ok. 1 MB (głównie nazwy stacji), samo ds ok. 130 kB.
-            fresh_types = self.types_day != today
-            r = self.api.disruptions(*days, dictionaries=fresh_types)
-            if fresh_types and r.get("dt"):
-                self.types, self.types_day = r["dt"], today
-            stats = defaultdict(int)
-            now = int(time.time())
-            found = alerts.build_alerts(self.static, r.get("ds") or [], self.types, now, stats)
-            feed = alerts.to_feed(found, now)
-            write_feed(feed, out_path)
-            log.info(
-                "alerty: %d utrudnień z API -> %d encji; %s",
-                len(r.get("ds") or []),
-                len(feed.entity),
-                dict(stats),
-            )
-        except RateLimited:
-            raise
-        except Exception as ex:
-            log.error("błąd alertów: %r", ex)
-        return self.api.requests - req0
