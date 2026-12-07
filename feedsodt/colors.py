@@ -6,7 +6,8 @@ domyślną barwą i pasażer nie odróżnia linii od linii.
 
 Kolor tekstu liczymy z jasności tła, zamiast kazać go podawać obok. Dzięki
 temu zmiana barwy linii to jeden wpis, a nie dwa, i nie da się zostawić
-białego napisu na żółtym tle.
+białego napisu na żółtym tle. Wyjątek: tabela barw, która podaje
+``route_text_color`` organizatora (GZM), patrz :mod:`feedsodt.transform.odt`.
 """
 
 from __future__ import annotations

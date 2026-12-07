@@ -80,7 +80,7 @@ docker compose exec fetcher python -m feedsodt list       # co jest skonfigurowa
 | miasto | resolver | polityka | uwagi |
 |---|---|---|---|
 | [Wrocław](https://open-data.cui.wroclaw.pl/hdb/ft/6/) | `html` | `today_forward` | 69 wersji w nieposortowanej tabeli, okresy się nakładają |
-| [GZM](https://otwartedane.metropoliagzm.pl/dataset/rozklady-jazdy-i-lokalizacja-przystankow-gtfs-wersja-rozszerzona) | `ckan` | `today_forward` | 9 paczek o rozłącznych oknach, scalane w jeden feed |
+| [GZM](https://otwartedane.metropoliagzm.pl/dataset/rozklady-jazdy-i-lokalizacja-przystankow-gtfs-wersja-rozszerzona) | `ckan` | `today_forward` | 9 paczek o rozłącznych oknach, scalane w jeden feed; barwy tramwajów i trolejbusów ze schematów ZTM |
 | [Częstochowa](https://mpk.czest.pl/public/cloud/index.php/s/uutbhxukj2pYM6T) | `nextcloud` | `single` | katalog na publikację, w środku 5 formatów |
 | [Gorzów Wlkp.](https://bip.mzk-gorzow.com.pl/gtfs.html) | `html` | `single` | serwer wrażliwy na częste odpytywanie |
 | [Zielona Góra](https://www.mzk.zgora.pl/dla-deweloperow) | `html` | `single` | nazwa pliku to hash, rozpoznanie po podpisie linku |
@@ -125,7 +125,8 @@ organizatora, więc aktualizacja barw to podmiana pliku. Dopasowanie idzie po
 `route_short_name`, bo `route_id` bywa wersjonowany i zmienia się przy każdym
 wydaniu (MLD: `1359_A1` → `1360_A1`). Gdy podane są oba pola, tabela wygrywa,
 a linie spoza niej dostają barwę domyślną. `route_text_color` liczy się
-z jasności tła, więc dopisanie linii to jeden wpis, nie dwa.
+z jasności tła, więc dopisanie linii to jeden wpis, nie dwa — chyba że tabela
+podaje go sama (GZM: biały numer na jasnym 84C3CE, jak na schemacie ZTM).
 
 Wystawcą opublikowanej paczki jest zawsze Otwarte Dane Transportowe
 (`kontakt@odt.org.pl`) — przewoźnik zostaje nietknięty w `agency.txt`.
