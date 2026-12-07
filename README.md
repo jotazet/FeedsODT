@@ -255,6 +255,12 @@ bez połowy geometrii jest gorszy niż wczorajszy komplet.
   najbliższe dwa tygodnie. Dopiero komplet, scalony w jeden plik, jest używalnym
   rozkładem.
 
+  Ten sam kurs powtarza się w kolejnych paczkach z tym samym `trip_id`. Kurs, który
+  w każdej paczce jedzie tak samo, zostaje w scalonym pliku raz, z `trip_id` ZTM
+  i kalendarzem złożonym z dni tych paczek, bo po tym `trip_id` GTFS-RT ZTM
+  dopasowuje opóźnienia i pozycje pojazdów. Prefiks numeru paczki
+  (`12133_1_7458010`) dostaje tylko kurs, który różni się między paczkami.
+
 ## Zasoby
 
 Zmierzone na komplecie 13 feedów (jeszcze z najcięższym, ogólnopolskim feedem
@@ -640,7 +646,7 @@ Testy **nie ruszają sieci** — budują sztuczne paczki GTFS w katalogu tymczas
 | plik | co pilnuje |
 |---|---|
 | `test_chain.py` | dobór paczek: układ GZM (9 rozłącznych), układ Wrocławia (nakładające się — nie wolno doklejać), dziury, kolejność wejścia, odsiewanie archiwum |
-| `test_merge.py` | brak duplikatów `trip_id`, brak sierot, deduplikacja przystanków i kształtów, głosowanie większościowe, determinizm bajt w bajt, przerwanie przy zmianie schematu |
+| `test_merge.py` | brak duplikatów `trip_id`, `trip_id` źródła dla kursów wspólnych dla paczek, brak sierot, deduplikacja przystanków i kształtów, głosowanie większościowe, determinizm bajt w bajt, przerwanie przy zmianie schematu |
 | `test_gtfs_window.py` | odczyt okna z `feed_info.txt` i ścieżka zapasowa przez `calendar.txt`, odrzucanie uszkodzonych archiwów |
 | `test_sources.py` | rozpoznawanie odnośnika po adresie i po podpisie, podpowiedzi dat, walidacja `sources.toml`, sloty w cyklu wielodniowym i ich rotacja |
 | `test_lock_wait.py` | slot trafiający na trwający przebieg czeka, zamiast przepaść; limit oczekiwania |

@@ -27,7 +27,8 @@ def item(path, start: str, end: str) -> Package:
 @pytest.fixture
 def kolidujace(tmp_path):
     """Dwie paczki z **tym samym** service_id i trip_id, ale innymi datami —
-    dokładnie tak wygląda to u GZM (service_id „8" w kilku oknach)."""
+    dokładnie tak wygląda to u GZM (service_id „8" w kilku oknach). Kursy są
+    w obu paczkach identyczne, jak 47 173 z 47 173 wspólnych kursów GZM."""
     a = write_gtfs(
         tmp_path / "schedule_ZTM_2026.08.21_10909_0005.zip",
         feed_tables(start=date(2026, 8, 21), end=date(2026, 8, 21), service_id="8", trip_ids=("8_1", "8_2")),
@@ -39,34 +40,44 @@ def kolidujace(tmp_path):
     return [item(a, "2026-08-21", "2026-08-21"), item(b, "2026-08-22", "2026-08-22")]
 
 
+@pytest.fixture
+def rozne(tmp_path):
+    """Ten sam trip_id w dwóch paczkach, ale w drugiej kurs jedzie później."""
+    pierwsza = feed_tables(start=date(2026, 8, 21), end=date(2026, 8, 21), service_id="8", trip_ids=("8_1",))
+    druga = feed_tables(start=date(2026, 8, 22), end=date(2026, 8, 22), service_id="8", trip_ids=("8_1",))
+    for row in druga["stop_times.txt"]:
+        row["departure_time"] = row["arrival_time"] = "12:00:00"
+    a = write_gtfs(tmp_path / "schedule_ZTM_2026.08.21_10909_0005.zip", pierwsza)
+    b = write_gtfs(tmp_path / "schedule_ZTM_2026.08.21_10910_0038.zip", druga)
+    return [item(a, "2026-08-21", "2026-08-21"), item(b, "2026-08-22", "2026-08-22")]
+
+
 class TestIntegralnosc:
-    def test_brak_duplikatow_trip_id(self, kolidujace, tmp_path):
-        """Bez prefiksowania obie paczki wniosłyby trip_id „8_1" i plik byłby
-        niepoprawnym GTFS-em."""
+    def test_brak_duplikatow_trip_id(self, rozne, tmp_path):
+        """Bez prefiksowania obie paczki wniosłyby trip_id „8_1" z innym
+        rozkładem i plik byłby niepoprawnym GTFS-em."""
         out = tmp_path / "merged.zip"
-        merge(kolidujace, out)
+        merge(rozne, out)
 
         trips = [r["trip_id"] for r in read_gtfs(out, "trips.txt")]
 
-        assert len(trips) == 4
-        assert len(set(trips)) == 4
+        assert trips == ["10909_8_1", "10910_8_1"]
 
-    def test_stop_times_wskazuje_na_istniejace_kursy(self, kolidujace, tmp_path):
+    def test_stop_times_wskazuje_na_istniejace_kursy(self, rozne, tmp_path):
         """Prefiks musi trafić do stop_times.txt, nie tylko do trips.txt."""
         out = tmp_path / "merged.zip"
-        merge(kolidujace, out)
+        merge(rozne, out)
 
         trip_ids = {r["trip_id"] for r in read_gtfs(out, "trips.txt")}
         uzyte = {r["trip_id"] for r in read_gtfs(out, "stop_times.txt")}
 
-        assert uzyte <= trip_ids
         assert uzyte == trip_ids
 
-    def test_kazdy_kurs_ma_swoj_kalendarz(self, kolidujace, tmp_path):
+    def test_kazdy_kurs_ma_swoj_kalendarz(self, rozne, tmp_path):
         """service_id też dostaje prefiks — inaczej oba okna dzieliłyby jeden
         wpis kalendarza i połowa kursów jeździłaby w złe dni."""
         out = tmp_path / "merged.zip"
-        merge(kolidujace, out)
+        merge(rozne, out)
 
         services = {r["service_id"] for r in read_gtfs(out, "calendar.txt")}
         uzyte = {r["service_id"] for r in read_gtfs(out, "trips.txt")}
@@ -84,6 +95,75 @@ class TestIntegralnosc:
         assert info["feed_end_date"] == "20260822"
         assert info["feed_version"].startswith("merged:")
 
+
+class TestTripIdZrodla:
+    """GTFS-RT organizatora wskazuje kursy jego trip_id; z prefiksem nie trafiał w nic."""
+
+    def test_wspolny_kurs_zostaje_jeden_z_trip_id_zrodla(self, kolidujace, tmp_path):
+        out = tmp_path / "merged.zip"
+        stats = merge(kolidujace, out)
+
+        trips = read_gtfs(out, "trips.txt")
+
+        assert [r["trip_id"] for r in trips] == ["8_1", "8_2"]
+        assert stats.kept_trip_ids == 2
+        assert {r["trip_id"] for r in read_gtfs(out, "stop_times.txt")} == {"8_1", "8_2"}
+        assert len(read_gtfs(out, "stop_times.txt")) == 4  # 2 kursy x 2 przystanki, bez powtórek
+
+    def test_wspolny_kurs_kursuje_we_wszystkie_dni_paczek(self, kolidujace, tmp_path):
+        out = tmp_path / "merged.zip"
+        merge(kolidujace, out)
+
+        service = {r["service_id"] for r in read_gtfs(out, "trips.txt")}
+        dni = {(r["service_id"], r["date"], r["exception_type"]) for r in read_gtfs(out, "calendar_dates.txt")}
+
+        assert service == {"10909_8+10910_8"}
+        assert dni == {("10909_8+10910_8", "20260821", "1"), ("10909_8+10910_8", "20260822", "1")}
+
+    def test_kurs_z_jednej_paczki_zachowuje_trip_id_i_kalendarz(self, tmp_path):
+        paczki = [
+            item(
+                write_gtfs(
+                    tmp_path / "schedule_ZTM_2026.08.21_10909_0005.zip",
+                    feed_tables(start=date(2026, 8, 21), end=date(2026, 8, 21), service_id="8", trip_ids=("8_1",)),
+                ),
+                "2026-08-21",
+                "2026-08-21",
+            ),
+            item(
+                write_gtfs(
+                    tmp_path / "schedule_ZTM_2026.08.21_10910_0038.zip",
+                    feed_tables(start=date(2026, 8, 22), end=date(2026, 8, 22), service_id="8", trip_ids=("8_2",)),
+                ),
+                "2026-08-22",
+                "2026-08-22",
+            ),
+        ]
+        out = tmp_path / "merged.zip"
+        merge(paczki, out)
+
+        trips = {r["trip_id"]: r["service_id"] for r in read_gtfs(out, "trips.txt")}
+
+        assert trips == {"8_1": "10909_8", "8_2": "10910_8"}
+        assert read_gtfs(out, "calendar_dates.txt") == []
+
+    def test_roznica_w_rozszerzeniu_nie_blokuje_trip_id(self, tmp_path):
+        """GZM numeruje trip_order_ext.txt w każdej paczce od nowa; przy identycznych
+        stop_times to ten sam kurs, a wiersze rozszerzenia idą z pierwszej paczki."""
+        tabele = []
+        for dzien, kolejnosc in ((21, "10"), (22, "15")):
+            t = feed_tables(start=date(2026, 8, dzien), end=date(2026, 8, dzien), service_id="8", trip_ids=("8_1",))
+            t["trip_order_ext.txt"] = [{"trip_id": "8_1", "order": kolejnosc}]
+            tabele.append(t)
+        paczki = [
+            item(write_gtfs(tmp_path / "schedule_ZTM_2026.08.21_10909_0005.zip", tabele[0]), "2026-08-21", "2026-08-21"),
+            item(write_gtfs(tmp_path / "schedule_ZTM_2026.08.21_10910_0038.zip", tabele[1]), "2026-08-22", "2026-08-22"),
+        ]
+        out = tmp_path / "merged.zip"
+        merge(paczki, out)
+
+        assert [r["trip_id"] for r in read_gtfs(out, "trips.txt")] == ["8_1"]
+        assert read_gtfs(out, "trip_order_ext.txt") == [{"trip_id": "8_1", "order": "10"}]
 
 class TestDeduplikacja:
     def test_przystanki_nie_sa_powielane(self, kolidujace, tmp_path):

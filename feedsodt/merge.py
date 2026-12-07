@@ -18,26 +18,47 @@ Sprawdzone na żywych danych GZM (9 paczek, 21.08–10.09.2026):
 
 Stąd strategia: prefiks paczki dostają wyłącznie ``service_id`` i ``trip_id``
 (bo tylko one kolidują znaczeniowo), a tabele statyczne są deduplikowane.
+
+Wyjątek od prefiksu: kurs, który we wszystkich paczkach, w których występuje,
+ma identyczne wiersze standardowych tabel GTFS (poza ``service_id``), zostaje
+jednym kursem z ``trip_id`` źródła i kalendarzem złożonym z dni tych paczek. Po
+``trip_id`` źródła GTFS-RT organizatora dopasowuje się do kursów: z prefiksem
+żadna z 727 pozycji pojazdów GZM nie trafiała w kurs (07.12.2026). Kurs różniący
+się między paczkami dostaje prefiks jak dotąd, bo jeden ``trip_id`` nie może
+nieść dwóch rozkładów.
+
+Tabele rozszerzeń (``*_ext.txt``) nie blokują połączenia, a dla wspólnego kursu
+idą z pierwszej paczki: GZM numeruje w ``trip_order_ext.txt`` przystanki trasy
+w każdej paczce od nowa, więc 5 053 kursy o identycznych ``stop_times`` różniły
+się tylko tam, a 77 z nich jechało akurat w chwili sprawdzenia.
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import logging
 import re
 import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import FeedWindow, Package
-from .tables import CSV_DIALECT, zip_entry
+from .tables import CSV_DIALECT, read_table, zip_entry
 
 log = logging.getLogger(__name__)
 
 #: Kolumny, których wartości muszą zostać rozdzielone między paczkami.
 PREFIXED_COLUMNS = ("trip_id", "service_id")
+
+#: Nagłówek calendar_dates.txt, gdy żadna paczka go nie ma, a złożone kalendarze
+#: muszą gdzieś trafić.
+CALENDAR_DATES_HEADER = ["service_id", "date", "exception_type"]
+
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 #: Dedup po kluczu głównym: wygrywa wersja najczęstsza wśród paczek.
 #:
@@ -86,6 +107,20 @@ class MergeStats:
     #: o tym, czy zginął opis trasy, czy jej typ.
     conflict_fields: dict[str, Counter] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)
+    #: Kursy, które zachowały trip_id źródła.
+    kept_trip_ids: int = 0
+
+
+@dataclass
+class TripPlan:
+    """Kursy, które zachowują ``trip_id`` źródła, i ich kalendarze."""
+
+    #: trip_id -> etykieta paczki, z której idą jego wiersze (pozostałe są pomijane).
+    owner: dict[str, str] = field(default_factory=dict)
+    #: trip_id -> service_id w scalonym pliku.
+    service: dict[str, str] = field(default_factory=dict)
+    #: Złożone service_id -> dni (YYYYMMDD), wypisywane do calendar_dates.txt.
+    combined: dict[str, set[str]] = field(default_factory=dict)
 
 
 def _label_for(package: Package, index: int) -> str:
@@ -226,6 +261,10 @@ def merge(packages: list[Package], dest: Path) -> MergeStats:
     archives = [zipfile.ZipFile(package.path) for package in ordered]
     try:
         headers = _collect_headers(archives, ordered)
+        plan = _plan_trips(archives, labels, headers)
+        stats.kept_trip_ids = len(plan.owner)
+        if plan.combined:
+            headers.setdefault("calendar_dates.txt", CALENDAR_DATES_HEADER)
         dest.parent.mkdir(parents=True, exist_ok=True)
 
         with zipfile.ZipFile(
@@ -237,7 +276,7 @@ def merge(packages: list[Package], dest: Path) -> MergeStats:
                 header = headers[name]
                 mode, key_column = _mode_for(name, header)
                 _merge_table(
-                    out, archives, labels, name, header, mode, key_column, stamp, stats
+                    out, archives, labels, name, header, mode, key_column, stamp, stats, plan
                 )
 
             _write_feed_info(
@@ -253,12 +292,13 @@ def merge(packages: list[Package], dest: Path) -> MergeStats:
             archive.close()
 
     log.info(
-        "scalono %d paczek (%s) -> %s, %.1f MB, %d kursów",
+        "scalono %d paczek (%s) -> %s, %.1f MB, %d kursów, %d z trip_id źródła",
         len(ordered),
         "+".join(labels),
         dest.name,
         dest.stat().st_size / 1e6,
         stats.rows.get("trips.txt", 0),
+        stats.kept_trip_ids,
     )
     for table, count in stats.conflicts.items():
         fields = stats.conflict_fields.get(table, Counter())
@@ -284,10 +324,13 @@ def _merge_table(
     key_column: str | None,
     stamp: tuple[int, int, int, int, int, int],
     stats: MergeStats,
+    plan: TripPlan,
 ) -> None:
     prefix_indexes = [
         header.index(column) for column in PREFIXED_COLUMNS if column in header
     ]
+    trip_index = header.index("trip_id") if "trip_id" in header else -1
+    service_index = header.index("service_id") if "service_id" in header else -1
     key_index = header.index(key_column) if key_column else -1
 
     if mode == "pk":
@@ -316,8 +359,16 @@ def _merge_table(
                     continue
 
                 if mode == "prefix":
-                    for index in prefix_indexes:
-                        row[index] = f"{label}_{row[index]}"
+                    trip = row[trip_index] if trip_index >= 0 else None
+                    if trip in plan.owner:
+                        # Ten sam kurs w kilku paczkach: wiersze raz, z paczki-właściciela.
+                        if plan.owner[trip] != label:
+                            continue
+                        if service_index >= 0:
+                            row[service_index] = plan.service[trip]
+                    else:
+                        for index in prefix_indexes:
+                            row[index] = f"{label}_{row[index]}"
 
                 elif mode == "group":
                     group = row[key_index]
@@ -338,8 +389,96 @@ def _merge_table(
 
             emitted_groups |= group_ids
 
+        if name == "calendar_dates.txt":
+            for service, days in plan.combined.items():
+                for day in sorted(days):
+                    row = [""] * len(header)
+                    row[header.index("service_id")] = service
+                    row[header.index("date")] = day
+                    row[header.index("exception_type")] = "1"
+                    writer.writerow(row)
+                    stats.rows[name] += 1
+
         stream.flush()
         stream.detach()
+
+
+def _plan_trips(
+    archives: list[zipfile.ZipFile], labels: list[str], headers: dict[str, list[str]]
+) -> TripPlan:
+    """Wybiera kursy, które mogą zachować ``trip_id`` źródła.
+
+    Kurs kwalifikuje się, gdy jego wiersze w standardowych tabelach z ``trip_id``
+    (trips, stop_times, frequencies…) są w każdej paczce takie same, z pominięciem
+    ``service_id``. Porównujemy skróty, bo stop_times.txt to setki MB.
+    """
+    tables = [
+        name
+        for name in sorted(headers)
+        if "trip_id" in headers[name] and not name.endswith("_ext.txt")
+    ]
+    digests: dict[str, dict[str, bytes]] = {}
+    services: dict[str, dict[str, str]] = {}
+    days: dict[str, set[str]] = {}
+
+    for archive, label in zip(archives, labels):
+        current = {}
+        for name in tables:
+            if name not in archive.namelist():
+                continue
+            header = headers[name]
+            trip_index = header.index("trip_id")
+            service_index = header.index("service_id") if "service_id" in header else -1
+            for row in _iter_rows(archive, name):
+                if len(row) != len(header):
+                    continue
+                trip = row[trip_index]
+                if service_index >= 0:
+                    if name == "trips.txt":
+                        services.setdefault(trip, {})[label] = row[service_index]
+                    del row[service_index]
+                digest = current.get(trip)
+                if digest is None:
+                    digest = current[trip] = hashlib.sha1()
+                digest.update(("\x1f".join([name, *row]) + "\n").encode())
+        for trip, digest in current.items():
+            digests.setdefault(trip, {})[label] = digest.digest()
+        for service, dates in _service_dates(archive).items():
+            days[f"{label}_{service}"] = dates
+
+    plan = TripPlan()
+    for trip, by_label in digests.items():
+        own = services.get(trip, {})
+        if len(set(by_label.values())) != 1 or own.keys() != by_label.keys():
+            continue
+        parts = [f"{label}_{service}" for label, service in own.items()]
+        plan.owner[trip] = next(iter(own))
+        plan.service[trip] = "+".join(parts)
+        if len(parts) > 1 and plan.service[trip] not in plan.combined:
+            plan.combined[plan.service[trip]] = set().union(
+                *(days.get(part, set()) for part in parts)
+            )
+    return plan
+
+
+def _service_dates(archive: zipfile.ZipFile) -> dict[str, set[str]]:
+    """Dni kursowania każdego service_id paczki: calendar.txt plus wyjątki."""
+    result: dict[str, set[str]] = {}
+    for row in read_table(archive, "calendar.txt"):
+        day = datetime.strptime(row["start_date"], "%Y%m%d").date()
+        end = datetime.strptime(row["end_date"], "%Y%m%d").date()
+        dates = result.setdefault(row["service_id"], set())
+        while day <= end:
+            if row.get(WEEKDAYS[day.weekday()]) == "1":
+                dates.add(f"{day:%Y%m%d}")
+            day += timedelta(days=1)
+    for row in read_table(archive, "calendar_dates.txt"):
+        dates = result.setdefault(row["service_id"], set())
+        if row.get("exception_type") == "1":
+            dates.add(row["date"])
+        elif row.get("exception_type") == "2":
+            dates.discard(row["date"])
+    return result
 
 
 def _vote(
