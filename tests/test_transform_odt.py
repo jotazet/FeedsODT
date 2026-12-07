@@ -160,6 +160,17 @@ class TestKolory:
 
         assert read_gtfs(dest, "routes.txt")[0]["route_text_color"] == "000000"
 
+    def test_kolor_napisu_z_tabeli_wygrywa_z_wyliczonym(self, tmp_path):
+        """Schemat GZM ma biały numer na jasnym 84C3CE; z jasności wyszedłby czarny."""
+        name = colors_file(tmp_path, "route_short_name,route_color,route_text_color\nA1,84C3CE,FFFFFF\n")
+        dest = tmp_path / "out.zip"
+        rebuild(feed(tmp_path), dest, ctx(tmp_path, colors_file=name, route_color="FFD401"))
+
+        napisy = {r["route_short_name"]: r["route_text_color"] for r in read_gtfs(dest, "routes.txt")}
+
+        assert text_color_for("84C3CE") == "000000"
+        assert napisy == {"A1": "FFFFFF", "A2": "000000"}
+
     def test_bez_konfiguracji_barw_to_czytelny_blad(self, tmp_path):
         with pytest.raises(TransformError, match="route_color albo colors_file"):
             rebuild(feed(tmp_path), tmp_path / "out.zip", ctx(tmp_path))
@@ -183,14 +194,14 @@ class TestTabelaBarw:
             encoding="utf-8",
         )
 
-        assert load_colors(path) == {"SKA1": "29ACE0"}
+        assert load_colors(path) == {"SKA1": ("29ACE0", "")}
 
     def test_wiersze_bez_barwy_sa_pomijane(self, tmp_path):
         """Plik od organizatora bywa niekompletny — ma wejść bez czyszczenia."""
         path = tmp_path / "barwy.txt"
         path.write_text("route_short_name,route_color\nA1,b22159\nA2,\n", encoding="utf-8")
 
-        assert load_colors(path) == {"A1": "B22159"}
+        assert load_colors(path) == {"A1": ("B22159", "")}
 
     def test_tabela_bez_ani_jednej_barwy_to_blad(self, tmp_path):
         path = tmp_path / "barwy.txt"

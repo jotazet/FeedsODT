@@ -1,0 +1,51 @@
+# Barwy linii GZM (ZTM) ze schematów sieci na https://rj.transportgzm.pl/schemat/
+# — barwa plakietki z numerem linii i barwa numeru, odczytane z wektorów PDF.
+# GTFS ZTM ma w route_color wartości, które nie odpowiadają niczemu, co pasażer
+# widzi (255 z 490 linii na czarnym tle, 37 z napisem w barwie tła), a rozkład
+# na stronie ZTM nie koloruje numerów.
+#
+# Tramwaje: „Sieć tramwajowa – ważny od 24 października 2026"
+#   (tramwaje_24.10.2026_v1.pdf). W GTFS numer tramwaju ma prefiks T.
+#   T23, T31 i T33 z GTFS nie ma w legendzie (schemat tymczasowy od 04.11.2026
+#   rysuje wszystkie linie jedną barwą), więc dostają barwę domyślną.
+# Trolejbusy: „Sieć trolejbusowa w Tychach" (trolejbusy_18.05.2026_v1).
+# Autobusy: ZTM nie publikuje schematu całej sieci autobusowej — barwa domyślna
+#   z sources.toml.
+#
+# Odczytane 07.12.2026. Gdy ZTM wyda nowy schemat, sprawdź legendę na nowo.
+route_short_name,route_color,route_text_color
+T0,66C18C,FFFFFF
+T1,84C3CE,FFFFFF
+T2,5E8F97,FFFFFF
+T3,DAC496,231F20
+T4,84C3CE,FFFFFF
+T5,5E8F97,FFFFFF
+T6,AFDBBD,231F20
+T7,F26C64,FFFFFF
+T9,F7ABAD,231F20
+T11,FFD401,231F20
+T13,358CCB,FFFFFF
+T15,FFD401,231F20
+T16,4BBFEE,FFFFFF
+T17,B4504A,FFFFFF
+T20,F26C64,FFFFFF
+T21,897AB9,FFFFFF
+T22,897AB9,FFFFFF
+T24,C7AFD4,FFFFFF
+T26,F79548,FFFFFF
+T27,C7AFD4,FFFFFF
+T28,897AB9,FFFFFF
+T30,5E8F97,FFFFFF
+T34,F79548,FFFFFF
+T36,F79548,FFFFFF
+T38,B76987,FFFFFF
+T41,4BBFEE,FFFFFF
+T46,4BBFEE,FFFFFF
+A,86BAE4,FFFFFF
+B,F26C64,FFFFFF
+C,66C18C,FFFFFF
+D,897AB9,FFFFFF
+E,F79548,FFFFFF
+F,F7ABAD,231F20
+G,5E8F97,FFFFFF
+H,FFD401,231F20

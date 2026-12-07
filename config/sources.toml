@@ -56,14 +56,20 @@ select       = "today_forward"
 # --- GZM (Katowice i okolice), wersja rozszerzona -----------------------------
 # Nie wersje jednego pliku, tylko 9 paczek o rozłącznych oknach dat,
 # razem 14 dni. Łańcuch spina je w jeden feed.
+# route_color ZTM nie odpowiada barwom linii, więc tramwaje i trolejbusy
+# dostają barwy ze schematów sieci ZTM (config/colors/gzm-routes.txt),
+# a reszta żółty Transport GZM (FFD401, ten sam co na schematach i w logo).
 [[source]]
-name     = "gzm-extend"
+name        = "gzm-extend"
 run_at      = "00:10"
-output   = "gzm-extend-gtfs.zip"
-resolver = "ckan"
-base_url = "https://otwartedane.metropoliagzm.pl"
-dataset  = "rozklady-jazdy-i-lokalizacja-przystankow-gtfs-wersja-rozszerzona"
-select   = "today_forward"
+output      = "gzm-extend-gtfs.zip"
+resolver    = "ckan"
+base_url    = "https://otwartedane.metropoliagzm.pl"
+dataset     = "rozklady-jazdy-i-lokalizacja-przystankow-gtfs-wersja-rozszerzona"
+select      = "today_forward"
+transform   = "odt"
+route_color = "FFD401"
+colors_file = "gzm-routes.txt"
 
 # --- Częstochowa --------------------------------------------------------------
 # Publiczny share Nextcloud: katalog na każdą publikację (2026.08.21/),

@@ -24,6 +24,9 @@ Konfiguracja w bloku ``[[source]]``::
 ``colors_file`` to zwykły ``routes.txt`` — ten sam plik, który dostaje się od
 organizatora. Dopasowanie idzie po ``route_short_name``, bo ``route_id`` bywa
 wersjonowany i zmienia się przy każdej publikacji (MLD: ``1359_A1`` -> ``1360_A1``).
+``route_text_color`` z tabeli wygrywa z wyliczonym z jasności tła: GZM pisze na
+swoich schematach biały numer na jasnych barwach (84C3CE), a barwy mają się
+zgadzać ze schematem.
 """
 
 from __future__ import annotations
@@ -61,11 +64,12 @@ class OdtStats:
     unmatched: list[str] = field(default_factory=list)
 
 
-def load_colors(path: Path) -> dict[str, str]:
+def load_colors(path: Path) -> dict[str, tuple[str, str]]:
     """Wczytuje barwy z pliku w formacie ``routes.txt``.
 
     Klucz to ``route_short_name`` (a gdy pusty — ``route_long_name``), wartość
-    to znormalizowany ``route_color``. Wiersze bez barwy są pomijane, żeby dało
+    to znormalizowane ``route_color`` i ``route_text_color`` (pusty, gdy tabela
+    go nie podaje). Wiersze bez barwy są pomijane, żeby dało
     się wrzucić plik od organizatora bez czyszczenia go z braków, a wiersze
     zaczynające się od ``#`` — żeby dało się dopisać w nim komentarz.
     """
@@ -75,14 +79,15 @@ def load_colors(path: Path) -> dict[str, str]:
     body = "\n".join(
         line for line in raw.splitlines() if line.strip() and not line.lstrip().startswith("#")
     )
-    colors: dict[str, str] = {}
+    colors: dict[str, tuple[str, str]] = {}
     for row in csv.DictReader(io.StringIO(body)):
         key = (row.get("route_short_name") or row.get("route_long_name") or "").strip()
         value = (row.get("route_color") or "").strip()
+        text = (row.get("route_text_color") or "").strip()
         if not key or not value:
             continue
         try:
-            colors[key] = normalize(value)
+            colors[key] = (normalize(value), normalize(text) if text else "")
         except ColorError as exc:
             raise TransformError(f"{path.name}, linia {key!r}: {exc}") from None
     if not colors:
@@ -99,7 +104,7 @@ def rebuild(source: Path, dest: Path, ctx: Context | None = None) -> OdtStats:
     default = ctx.options.get("route_color")
     default_color = normalize(str(default)) if default else ""
 
-    colors: dict[str, str] = {}
+    colors: dict[str, tuple[str, str]] = {}
     colors_file = ctx.options.get("colors_file")
     if colors_file:
         colors = load_colors(ctx.colors_dir / str(colors_file))
@@ -167,7 +172,7 @@ def rebuild(source: Path, dest: Path, ctx: Context | None = None) -> OdtStats:
 
 def _color(
     routes: list[dict[str, str]],
-    colors: dict[str, str],
+    colors: dict[str, tuple[str, str]],
     default_color: str,
     stats: OdtStats,
 ) -> list[dict[str, str]]:
@@ -175,11 +180,11 @@ def _color(
     stats.routes = len(routes)
     result = []
     for route in routes:
-        color = ""
+        color = text = ""
         for column in MATCH_FIELDS:
             found = colors.get((route.get(column) or "").strip())
             if found:
-                color = found
+                color, text = found
                 stats.colored_from_file += 1
                 break
         if not color:
@@ -196,7 +201,7 @@ def _color(
                     stats.kept_original += 1
         route = dict(route)
         route["route_color"] = color
-        route["route_text_color"] = text_color_for(color) if color else ""
+        route["route_text_color"] = text or (text_color_for(color) if color else "")
         result.append(route)
     return result
 
