@@ -543,6 +543,7 @@ def test_alert_names_both_legs_at_the_joining_station():
                 Stop(3, 2, "T_LEG1", "2", "", "", "2_RAIL_2"),
                 Stop(4, 3, "T_LEG1", "3", "", "", "3_RAIL"),
             ],
+            "trip_ids": ["T_LEG0", "T_LEG1"],
         }
 
         def trip(self, sid, oid, od):
@@ -551,9 +552,40 @@ def test_alert_names_both_legs_at_the_joining_station():
         def end_at(self, tid, start_date):
             return day_base(start_date) + 86_000
 
-    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(1, 1, 2)]}]
+    ds = [{"id": 1, "msg": "B. Awaria rozjazdu.", "ar": [_pair(1, 1, 2)]}]
     [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
     assert alert["selectors"] == [("T_LEG0", D, "2_RAIL_1"), ("T_LEG1", D, "2_RAIL_2")]
+
+    # Sam kod typu to przyczyna opóźnienia pociągu: cały pociąg, każdy odcinek.
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(1, 1, 2)]}]
+    [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
+    assert alert["selectors"] == [("T_LEG0", D, ""), ("T_LEG1", D, "")]
+
+    # ...ale nie typ ze skutkiem na odcinku (komunikacja zastępcza).
+    ds = [{"id": 1, "msg": "utr_32", "ar": [_pair(1, 1, 2)]}]
+    [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
+    assert alert["selectors"] == [("T_LEG0", D, "2_RAIL_1"), ("T_LEG1", D, "2_RAIL_2")]
+
+
+def test_alert_selects_whole_trip_when_every_stop_is_affected(national_zip):
+    from feedsodt.realtime.alerts import build_alerts, to_feed
+
+    stats = defaultdict(int)
+    ds = [
+        {
+            "id": 1,
+            "tc": "utr_32",
+            "msg": "Na odcinku od stacji A do stacji C obowiązuje komunikacja zastępcza.",
+            "ar": [_pair(100, 1, 1), _pair(100, 1, 2), _pair(100, 1, 3), _pair(101, 1, 3)],
+        }
+    ]
+    [alert] = build_alerts(_plk_static(national_zip), ds, {}, _at(7, 0), stats)
+    assert alert["selectors"] == [("PLK_KS_100_1", D, ""), ("PLK_KS_101_1", D, "3000")]
+    assert stats["alert: kurs w całości"] == 1
+
+    whole, at_c = to_feed([alert], 1).entity[0].alert.informed_entity
+    assert whole.trip.trip_id == "PLK_KS_100_1" and not whole.HasField("stop_id")
+    assert at_c.stop_id == "3000"
 
 
 def test_alert_header_does_not_split_at_abbreviations():

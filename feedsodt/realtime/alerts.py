@@ -1,9 +1,19 @@
 """GTFS-RT Service Alerts kolei z API PKP PLK (/disruptions) dla krajowego GTFS mkuran.pl.
 
 Utrudnienie PLK podaje pary (kurs, stacja) w affectedRoutes; każda para to jeden
-informed_entity z trip_id, start_date i stop_id. W planerze ODT taki selektor
-(StopOnTrip) liczy się i dla kursu, i dla stacji, więc alerty stacyjne nie potrzebują
-osobnych selektorów: te oznaczałyby też pociągi, których utrudnienie nie dotyczy.
+informed_entity z trip_id, start_date i stop_id. Według GTFS-RT pola selektora łączy AND,
+więc taki alert dotyczy kursu tylko na tej stacji: OTP pokazuje go na odcinku podróży,
+który przez nią jedzie, ale nie przy kursie jako całości. Selektor samego kursu (bez
+stop_id) dostaje więc:
+  * kurs (odcinek _LEGn), którego wszystkie postoje są w utrudnieniu, np. autobus
+    komunikacji zastępczej; jak w GTFS-RT Best Practices, które każą oznaczyć linię
+    zamiast każdego jej przystanku. Kurs objęty częściowo zostaje z parami (kurs, stacja).
+  * wszystkie odcinki pociągu z utrudnienia, którego komunikat to sam kod typu
+    (np. „utr_48" Kolizja ze zwierzętami): to przyczyna opóźnienia pociągu, a stacja
+    z pary mówi tylko, gdzie ją zgłoszono. Przy stacji alert udawałby jej problem,
+    a pasażer wsiadający dalej nie wiedziałby, czemu pociąg jest opóźniony. Nie dotyczy
+    typów ze skutkiem na odcinku (EFFECT), np. komunikacji zastępczej.
+Selektorów samej stacji nie ma: oznaczałyby też pociągi, których utrudnienie nie dotyczy.
 
 API nie podaje okresu ważności utrudnienia, tylko daty kursów. active_period to więc
 czas dotkniętych kursów, które jeszcze nie skończyły: od początku dnia rozkładowego
@@ -71,14 +81,17 @@ def texts(message, typed, types):
 
 def build_alerts(static, disruptions, types, now, stats, actual_end=None):
     """Lista słowników alertu z /disruptions/shortened (pole ds), posortowana po id.
+    Selektor to (trip_id, start_date, stop_id); stop_id "" = cały kurs.
     actual_end: (trip_id, start_date) -> rzeczywisty koniec kursu z TripUpdates; kurs
     opóźniony zostaje w alercie do późniejszego z końców, tak jak w TripUpdates."""
     actual_end = actual_end or {}
     by_pseq = {}  # id(kurs) -> pseq -> postoje; stacja łącząca odcinki jest w obu
+    stops_of = {}  # trip_id odcinka -> jego stop_id
     out = []
     for d in disruptions:
         message = (d.get("msg") or "").strip()
         code = d.get("tc") or (message if CODE_RE.match(message) else "")
+        whole_train = bool(CODE_RE.match(message)) and code not in EFFECT
         selectors, ends = set(), {}
         for r in d.get("ar") or []:
             try:
@@ -95,18 +108,31 @@ def build_alerts(static, disruptions, types, now, stats, actual_end=None):
                 index = by_pseq[id(trip)] = defaultdict(list)
                 for s in trip["st"]:
                     index[s.pseq].append(s)
+                    stops_of.setdefault(s.tid, set()).add(s.stop_id)
             stops = index.get(r.get("seq"))
             if not stops:
                 stats["alert: para niedopasowana"] += 1
                 continue
             date = f"{trip['gtfs_date']:%Y%m%d}"
-            for stop in stops:
-                end = max(static.end_at(stop.tid, date), actual_end.get((stop.tid, date), 0))
+            pairs = [(tid, "") for tid in trip["trip_ids"]] if whole_train else [
+                (s.tid, s.stop_id) for s in stops
+            ]
+            for tid, stop_id in pairs:
+                end = max(static.end_at(tid, date), actual_end.get((tid, date), 0))
                 if end < now - FINISHED_GRACE_S:
                     stats["alert: kurs zakończony"] += 1
                     continue
-                selectors.add((stop.tid, date, stop.stop_id))
+                selectors.add((tid, date, stop_id))
                 ends[date] = max(ends.get(date, 0), end)
+        # Kurs z każdym postojem w utrudnieniu: jeden selektor kursu zamiast par.
+        covered = defaultdict(set)
+        for tid, date, stop_id in selectors:
+            covered[tid, date].add(stop_id)
+        for (tid, date), stop_ids in covered.items():
+            if "" not in stop_ids and stop_ids >= stops_of[tid]:
+                selectors -= {(tid, date, s) for s in stop_ids}
+                selectors.add((tid, date, ""))
+                stats["alert: kurs w całości"] += 1
         if not selectors:
             stats["alert bez trwających kursów"] += 1
             continue
@@ -141,7 +167,8 @@ def to_feed(alerts, ts):
         for trip_id, start_date, stop_id in a["selectors"]:
             sel = al.informed_entity.add()
             sel.trip.trip_id, sel.trip.start_date = trip_id, start_date
-            sel.stop_id = stop_id
+            if stop_id:
+                sel.stop_id = stop_id
         if a["cause"] is not None:
             al.cause = a["cause"]
         if a["effect"] is not None:
