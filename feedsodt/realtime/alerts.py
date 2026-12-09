@@ -14,6 +14,9 @@ stop_id) dostaje więc:
     a pasażer wsiadający dalej nie wiedziałby, czemu pociąg jest opóźniony. Nie dotyczy
     typów ze skutkiem na odcinku (EFFECT), np. komunikacji zastępczej.
 Selektorów samej stacji nie ma: oznaczałyby też pociągi, których utrudnienie nie dotyczy.
+Para ze stacją, przez którą pociąg przejeżdża bez postoju, poza przyczyną opóźnienia
+przepada: nie ma jej w stop_times, a przypięcie sąsiednich postojów oznaczałoby też
+jadących w przeciwną stronę (GTFS-RT nie ma selektora „przejazd przez odcinek").
 
 API nie podaje okresu ważności utrudnienia, tylko daty kursów. active_period to więc
 czas dotkniętych kursów, które jeszcze nie skończyły: od początku dnia rozkładowego
@@ -86,12 +89,13 @@ def build_alerts(static, disruptions, types, now, stats, actual_end=None):
     opóźniony zostaje w alercie do późniejszego z końców, tak jak w TripUpdates."""
     actual_end = actual_end or {}
     by_pseq = {}  # id(kurs) -> pseq -> postoje; stacja łącząca odcinki jest w obu
-    stops_of = {}  # trip_id odcinka -> jego stop_id
+    stops_of = {}  # trip_id odcinka -> zbiór jego stop_id; wypełnia go budowa by_pseq
     out = []
     for d in disruptions:
         message = (d.get("msg") or "").strip()
-        code = d.get("tc") or (message if CODE_RE.match(message) else "")
-        whole_train = bool(CODE_RE.match(message)) and code not in EFFECT
+        bare_code = bool(CODE_RE.match(message))
+        code = d.get("tc") or (message if bare_code else "")
+        whole_train = bare_code and code not in EFFECT
         selectors, ends = set(), {}
         for r in d.get("ar") or []:
             try:
@@ -109,30 +113,27 @@ def build_alerts(static, disruptions, types, now, stats, actual_end=None):
                 for s in trip["st"]:
                     index[s.pseq].append(s)
                     stops_of.setdefault(s.tid, set()).add(s.stop_id)
+            # Przyczyna opóźnienia: każdy postój pociągu, więc niżej każdy odcinek w całości.
+            # Stacja z pary bywa wtedy przejazdem bez postoju, którego nie ma w stop_times
+            # (plk_sequence liczy też przejazdy).
+            stops = trip["st"] if whole_train else index.get(r.get("seq"))
+            if not stops:
+                stats["alert: para niedopasowana"] += 1
+                continue
             date = f"{trip['gtfs_date']:%Y%m%d}"
-            if whole_train:
-                # Stacja nie jest potrzebna; bywa przejazdem bez postoju, którego nie ma
-                # w stop_times (plk_sequence liczy też przejazdy).
-                pairs = [(tid, "") for tid in trip["trip_ids"]]
-            else:
-                stops = index.get(r.get("seq"))
-                if not stops:
-                    stats["alert: para niedopasowana"] += 1
-                    continue
-                pairs = [(s.tid, s.stop_id) for s in stops]
-            for tid, stop_id in pairs:
-                end = max(static.end_at(tid, date), actual_end.get((tid, date), 0))
+            for stop in stops:
+                end = max(static.end_at(stop.tid, date), actual_end.get((stop.tid, date), 0))
                 if end < now - FINISHED_GRACE_S:
                     stats["alert: kurs zakończony"] += 1
                     continue
-                selectors.add((tid, date, stop_id))
+                selectors.add((stop.tid, date, stop.stop_id))
                 ends[date] = max(ends.get(date, 0), end)
         # Kurs z każdym postojem w utrudnieniu: jeden selektor kursu zamiast par.
         covered = defaultdict(set)
         for tid, date, stop_id in selectors:
             covered[tid, date].add(stop_id)
         for (tid, date), stop_ids in covered.items():
-            if "" not in stop_ids and stop_ids >= stops_of[tid]:
+            if stop_ids >= stops_of[tid]:
                 selectors -= {(tid, date, s) for s in stop_ids}
                 selectors.add((tid, date, ""))
                 stats["alert: kurs w całości"] += 1
