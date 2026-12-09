@@ -428,7 +428,10 @@ selektora „przejazd przez odcinek”. API nie podaje, od kiedy
 do kiedy utrudnienie obowiązuje, więc `active_period` to czas dotkniętych kursów; kurs
 wypada z alertu tak jak z TripUpdates, 10 minut po późniejszym z końców, rzeczywistym
 i rozkładowym, a alert razem z ostatnim kursem. Na stacji łączącej odcinki kursu
-(`_LEG0`, `_LEG1`) alert dostają oba odcinki. Nagłówek to
+(`_LEG0`, `_LEG1`) alert dostają oba odcinki. Ten sam odcinek z autobusem PLK zgłasza
+często dwoma utrudnieniami („pociąg został odwołany, wprowadzono komunikację zastępczą”
+i „obowiązuje komunikacja zastępcza”); pociąg, którego postoje z obu się pokrywają,
+zostaje tylko w pierwszym, z selektorami z obu. Nagłówek to
 pierwsze zdanie komunikatu (w komunikatach bez kodu typu, w formie „Miejsce. Przyczyna.
 …", dwa pierwsze), opis to cały komunikat. Część utrudnień ma zamiast treści sam kod
 typu (np. `utr_48`); wtedy nagłówkiem jest nazwa ze słownika typów, pobieranego raz
@@ -663,7 +666,7 @@ Testy **nie ruszają sieci** — budują sztuczne paczki GTFS w katalogu tymczas
 | `test_area.py` | test położenia w granicy, dziury w wielokątach, pary stacji po dwóch stronach rzeki granicznej |
 | `test_transform_odt.py` | barwy z tabeli i domyślne, dopasowanie po oznaczeniu linii, ODT jako wystawca, nienaruszalność pozostałych tabel, poprawność wersjonowanych tabel barw |
 | `test_transform_ska.py` | przeniesienie peronu ze `stop_headsign` do `stops.txt`, hierarchia stacja–peron, naprawa współrzędnych 0,0, kierunkowskaz i kierunek jazdy |
-| `test_realtime.py` | TripUpdates z API PLK: dopasowanie po identyfikatorach i po numerze, przesunięcie dnia, odwołania, objazdy; alerty: selektory kurs+stacja i cały kurs (pokrycie wszystkich postojów, przyczyna opóźnienia), okres ważności, nagłówki, przyczyna z kodu, zakończone kursy; pozycje: wybór kursu w oknie czasowym, odwołane kursy, dopasowanie zapasowe tylko jednoznaczne; odstępy pętli przy błędach i dobowym limicie |
+| `test_realtime.py` | TripUpdates z API PLK: dopasowanie po identyfikatorach i po numerze, przesunięcie dnia, odwołania, objazdy; alerty: selektory kurs+stacja i cały kurs (pokrycie wszystkich postojów, przyczyna opóźnienia), scalenie odcinka zgłoszonego dwa razy, okres ważności, nagłówki, przyczyna z kodu, zakończone kursy; pozycje: wybór kursu w oknie czasowym, odwołane kursy, dopasowanie zapasowe tylko jednoznaczne; odstępy pętli przy błędach i dobowym limicie |
 | `test_deploy.py` | `.env` wydania: zapis ze zmiennych GitHuba, odrzucanie ustawień hosta, pierwszeństwo pliku hosta; zmienne wydania docierają do fetchera; pliki pobierane przez serwer istnieją |
 | `test_protect_main_hook.py` | hook Claude Code, który nie pozwala commitować ani pushować na `main` i pyta przed pushem taga `v*` |
 
