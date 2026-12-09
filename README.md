@@ -416,8 +416,15 @@ a z kluczem API także gdy TripUpdates albo alerty mają ponad 40.
 **Alerty** (Service Alerts) powstają w tym samym przebiegu co TripUpdates, jednym
 zapytaniem więcej, z utrudnień od wczoraj do jutra. Utrudnienie PLK wymienia pary
 (kurs, stacja); każda trafia do alertu jako `informed_entity` z `trip_id`, `start_date`
-i `stop_id` z `stop_times.txt`. Planer ODT pokazuje taki alert i przy pociągu, i na
-stacji, a nie oznacza pociągów, których utrudnienie nie dotyczy. API nie podaje, od kiedy
+i `stop_id` z `stop_times.txt`, czyli dotyczy kursu tylko na tej stacji (pola selektora
+łączy AND). Sam kurs, bez `stop_id`, dostaje alert w dwóch przypadkach: gdy utrudnienie
+obejmuje wszystkie postoje kursu (np. autobus komunikacji zastępczej, który
+`polish_trains.zip` ma już w rozkładzie) i gdy komunikat to sam kod typu bez skutku na
+odcinku (np. `utr_48`, kolizja ze zwierzętami). To przyczyna opóźnienia, więc dostaje ją
+każdy odcinek pociągu, a nie stacja, na której PLK ją zgłosiło (także gdy pociąg tylko
+przez nią przejeżdża). Selektorów samej stacji nie ma, bo oznaczałyby też pociągi, których
+utrudnienie nie dotyczy. Inne pary ze stacją bez postoju przepadają: GTFS-RT nie ma
+selektora „przejazd przez odcinek”. API nie podaje, od kiedy
 do kiedy utrudnienie obowiązuje, więc `active_period` to czas dotkniętych kursów; kurs
 wypada z alertu tak jak z TripUpdates, 10 minut po późniejszym z końców, rzeczywistym
 i rozkładowym, a alert razem z ostatnim kursem. Na stacji łączącej odcinki kursu
@@ -656,7 +663,7 @@ Testy **nie ruszają sieci** — budują sztuczne paczki GTFS w katalogu tymczas
 | `test_area.py` | test położenia w granicy, dziury w wielokątach, pary stacji po dwóch stronach rzeki granicznej |
 | `test_transform_odt.py` | barwy z tabeli i domyślne, dopasowanie po oznaczeniu linii, ODT jako wystawca, nienaruszalność pozostałych tabel, poprawność wersjonowanych tabel barw |
 | `test_transform_ska.py` | przeniesienie peronu ze `stop_headsign` do `stops.txt`, hierarchia stacja–peron, naprawa współrzędnych 0,0, kierunkowskaz i kierunek jazdy |
-| `test_realtime.py` | TripUpdates z API PLK: dopasowanie po identyfikatorach i po numerze, przesunięcie dnia, odwołania, objazdy; alerty: selektory kurs+stacja, okres ważności, nagłówki, przyczyna z kodu, zakończone kursy; pozycje: wybór kursu w oknie czasowym, odwołane kursy, dopasowanie zapasowe tylko jednoznaczne; odstępy pętli przy błędach i dobowym limicie |
+| `test_realtime.py` | TripUpdates z API PLK: dopasowanie po identyfikatorach i po numerze, przesunięcie dnia, odwołania, objazdy; alerty: selektory kurs+stacja i cały kurs (pokrycie wszystkich postojów, przyczyna opóźnienia), okres ważności, nagłówki, przyczyna z kodu, zakończone kursy; pozycje: wybór kursu w oknie czasowym, odwołane kursy, dopasowanie zapasowe tylko jednoznaczne; odstępy pętli przy błędach i dobowym limicie |
 | `test_deploy.py` | `.env` wydania: zapis ze zmiennych GitHuba, odrzucanie ustawień hosta, pierwszeństwo pliku hosta; zmienne wydania docierają do fetchera; pliki pobierane przez serwer istnieją |
 | `test_protect_main_hook.py` | hook Claude Code, który nie pozwala commitować ani pushować na `main` i pyta przed pushem taga `v*` |
 
