@@ -621,6 +621,9 @@ def test_alert_merges_the_same_section_reported_twice(national_zip):
     assert (first["id"], first["selectors"]) == ("1", [("PLK_KS_100_1", D, "")])
     assert (second["id"], second["selectors"]) == ("2", [("PLK_KS_101_1", D, "3000")])
     assert stats["alert: odcinek w drugim utrudnieniu"] == 1
+    # Okres ważności jak dla kursu zgłoszonego raz, także z postojem tylko z utr_32.
+    [alone] = build_alerts(static, [replaced | {"ar": [_pair(100, 1, 3)]}], {}, _at(7, 0), stats)
+    assert (first["start"], first["end"]) == (alone["start"], alone["end"])
 
     # Inny odcinek tego samego pociągu to osobne utrudnienie.
     ds = [cancelled | {"ar": [_pair(100, 1, 1)]}, replaced | {"ar": [_pair(100, 1, 3)]}]
