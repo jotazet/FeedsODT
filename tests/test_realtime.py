@@ -568,6 +568,15 @@ def test_alert_names_both_legs_at_the_joining_station():
     ds = [{"id": 1, "msg": "B. Wypadek.", "ar": [_pair(1, 1, 5)]}]
     assert build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int)) == []
 
+    # Odcinek, który już dojechał, wypada; pozostały zostaje w całości.
+    class Finished(Static):
+        def end_at(self, tid, start_date):
+            return day_base(start_date) + (3600 if tid == "T_LEG0" else 86_000)
+
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(1, 1, 2)]}]
+    [alert] = build_alerts(Finished(), ds, {}, _at(8, 0), defaultdict(int))
+    assert alert["selectors"] == [("T_LEG1", D, "")]
+
     # ...ale nie typ ze skutkiem na odcinku (komunikacja zastępcza).
     ds = [{"id": 1, "msg": "utr_32", "ar": [_pair(1, 1, 2)]}]
     [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
