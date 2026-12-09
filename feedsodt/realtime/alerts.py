@@ -18,6 +18,12 @@ Para ze stacją, przez którą pociąg przejeżdża bez postoju, poza przyczyną
 przepada: nie ma jej w stop_times, a przypięcie sąsiednich postojów oznaczałoby też
 jadących w przeciwną stronę (GTFS-RT nie ma selektora „przejazd przez odcinek").
 
+Ten sam odcinek z autobusem PLK zgłasza często dwoma utrudnieniami: „pociąg został
+odwołany, wprowadzono komunikację zastępczą" (utr_31) i „obowiązuje komunikacja
+zastępcza" (utr_32); 09.12.2026 miało tak 105 ze 146 pociągów z więcej niż jednym
+alertem. Pociąg, którego postoje z obu utrudnień się pokrywają, zostaje tylko w pierwszym
+(pełniejsza treść), z selektorami z obu.
+
 API nie podaje okresu ważności utrudnienia, tylko daty kursów. active_period to więc
 czas dotkniętych kursów, które jeszcze nie skończyły: od początku dnia rozkładowego
 najwcześniejszego do rozkładowego końca najpóźniejszego. Bez tego jutrzejsza komunikacja
@@ -63,6 +69,8 @@ EFFECT = {
     "utr_98": A.NO_SERVICE,  # stacja odwołana
     "utr_99": A.NO_SERVICE,  # odwołany na odcinku
 }
+#: Para typów o tym samym odcinku: pociąg z DUPLICATE przechodzi do alertu KEPT.
+KEPT, DUPLICATE = "utr_31", "utr_32"
 CODE_RE = re.compile(r"^utr_[0-9]+$")
 #: Koniec zdania: kropka i spacja, ale nie po skrótach z komunikatów PLK („przez st. Warszawa").
 SENTENCE_RE = re.compile(r"(?<=\.)(?<!\bst\.)(?<!\bok\.)(?<!\bnr\.)(?<!\bul\.)(?<!\bgodz\.) ")
@@ -90,13 +98,14 @@ def build_alerts(static, disruptions, types, now, stats, actual_end=None):
     actual_end = actual_end or {}
     by_pseq = {}  # id(kurs) -> pseq -> postoje; stacja łącząca odcinki jest w obu
     stops_of = {}  # trip_id odcinka -> zbiór jego stop_id; wypełnia go budowa by_pseq
-    out = []
+    ends = {}  # (trip_id odcinka, data) -> koniec kursu, który jeszcze trwa
+    found = []  # (utrudnienie, komunikat, kod, pociągi)
     for d in disruptions:
         message = (d.get("msg") or "").strip()
         bare_code = bool(CODE_RE.match(message))
         code = d.get("tc") or (message if bare_code else "")
         whole_train = bare_code and code not in EFFECT
-        selectors, ends = set(), {}
+        trains = defaultdict(set)  # (id(kurs), data) -> selektory
         for r in d.get("ar") or []:
             try:
                 od = ymd(r["od"])
@@ -126,8 +135,26 @@ def build_alerts(static, disruptions, types, now, stats, actual_end=None):
                 if end < now - FINISHED_GRACE_S:
                     stats["alert: kurs zakończony"] += 1
                     continue
-                selectors.add((stop.tid, date, stop.stop_id))
-                ends[date] = max(ends.get(date, 0), end)
+                trains[id(trip), date].add((stop.tid, date, stop.stop_id))
+                ends[stop.tid, date] = end
+        found.append((d, message, code, trains))
+    # Ten sam odcinek pociągu w dwóch utrudnieniach: jeden alert z selektorami z obu.
+    kept = defaultdict(list)
+    for _d, _message, code, trains in found:
+        if code == KEPT:
+            for key, train in trains.items():
+                kept[key].append(train)
+    for _d, _message, code, trains in found:
+        if code != DUPLICATE:
+            continue
+        for key in trains.keys() & kept.keys():
+            same = next((t for t in kept[key] if not t.isdisjoint(trains[key])), None)
+            if same is not None:
+                same |= trains.pop(key)
+                stats["alert: odcinek w drugim utrudnieniu"] += 1
+    out = []
+    for d, message, code, trains in found:
+        selectors = set().union(*trains.values())
         # Kurs z każdym postojem w utrudnieniu: jeden selektor kursu zamiast par.
         covered = defaultdict(set)
         for tid, date, stop_id in selectors:
@@ -148,8 +175,8 @@ def build_alerts(static, disruptions, types, now, stats, actual_end=None):
                 "description": description,
                 "cause": CAUSE.get(code),
                 "effect": EFFECT.get(code),
-                "start": day_base(min(ends)),
-                "end": max(ends.values()),
+                "start": day_base(min(date for _tid, date, _stop in selectors)),
+                "end": max(ends[tid, date] for tid, date, _stop in selectors),
                 "selectors": sorted(selectors),
             }
         )

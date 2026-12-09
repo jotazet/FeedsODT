@@ -604,6 +604,34 @@ def test_alert_selects_whole_trip_when_every_stop_is_affected(national_zip):
     assert at_c.stop_id == "3000"
 
 
+def test_alert_merges_the_same_section_reported_twice(national_zip):
+    """PLK zgłasza odcinek z autobusem jako utr_31 i utr_32; pociąg dostaje jeden alert."""
+    from feedsodt.realtime.alerts import build_alerts
+
+    static = _plk_static(national_zip)
+    cancelled = {"id": 1, "tc": "utr_31", "msg": "Odwołany. Wprowadzono komunikację zastępczą."}
+    replaced = {"id": 2, "tc": "utr_32", "msg": "Obowiązuje komunikacja zastępcza."}
+    ds = [
+        # Kolejność z API jest dowolna: zdublowane utrudnienie bywa pierwsze.
+        replaced | {"ar": [_pair(100, 1, 1), _pair(100, 1, 2), _pair(100, 1, 3), _pair(101, 1, 3)]},
+        cancelled | {"ar": [_pair(100, 1, 1), _pair(100, 1, 2)]},
+    ]
+    stats = defaultdict(int)
+    first, second = build_alerts(static, ds, {}, _at(7, 0), stats)
+    assert (first["id"], first["selectors"]) == ("1", [("PLK_KS_100_1", D, "")])
+    assert (second["id"], second["selectors"]) == ("2", [("PLK_KS_101_1", D, "3000")])
+    assert stats["alert: odcinek w drugim utrudnieniu"] == 1
+    # Okres ważności jak dla kursu zgłoszonego raz, także z postojem tylko z utr_32.
+    [alone] = build_alerts(static, [replaced | {"ar": [_pair(100, 1, 3)]}], {}, _at(7, 0), stats)
+    assert (first["start"], first["end"]) == (alone["start"], alone["end"])
+
+    # Inny odcinek tego samego pociągu to osobne utrudnienie.
+    ds = [cancelled | {"ar": [_pair(100, 1, 1)]}, replaced | {"ar": [_pair(100, 1, 3)]}]
+    first, second = build_alerts(static, ds, {}, _at(7, 0), defaultdict(int))
+    assert first["selectors"] == [("PLK_KS_100_1", D, "1000")]
+    assert second["selectors"] == [("PLK_KS_100_1", D, "3000")]
+
+
 def test_alert_header_does_not_split_at_abbreviations():
     from feedsodt.realtime.alerts import texts
 
