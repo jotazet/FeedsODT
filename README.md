@@ -421,7 +421,7 @@ i `stop_id` z `stop_times.txt`, czyli dotyczy kursu tylko na tej stacji (pola se
 obejmuje wszystkie postoje kursu (np. autobus komunikacji zastępczej, który
 `polish_trains.zip` ma już w rozkładzie) i gdy komunikat to sam kod typu bez skutku na
 odcinku (np. `utr_48`, kolizja ze zwierzętami). To przyczyna opóźnienia, więc dostaje ją
-każdy odcinek pociągu, a nie stacja, na której PLK ją zgłosiło. Selektorów samej stacji
+każdy odcinek pociągu, a nie stacja, na której PLK ją zgłosiło (także gdy pociąg tylko przez nią przejeżdża). Selektorów samej stacji
 nie ma, bo oznaczałyby też pociągi, których utrudnienie nie dotyczy. API nie podaje, od kiedy
 do kiedy utrudnienie obowiązuje, więc `active_period` to czas dotkniętych kursów; kurs
 wypada z alertu tak jak z TripUpdates, 10 minut po późniejszym z końców, rzeczywistym

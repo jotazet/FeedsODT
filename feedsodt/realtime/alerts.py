@@ -109,14 +109,17 @@ def build_alerts(static, disruptions, types, now, stats, actual_end=None):
                 for s in trip["st"]:
                     index[s.pseq].append(s)
                     stops_of.setdefault(s.tid, set()).add(s.stop_id)
-            stops = index.get(r.get("seq"))
-            if not stops:
-                stats["alert: para niedopasowana"] += 1
-                continue
             date = f"{trip['gtfs_date']:%Y%m%d}"
-            pairs = [(tid, "") for tid in trip["trip_ids"]] if whole_train else [
-                (s.tid, s.stop_id) for s in stops
-            ]
+            if whole_train:
+                # Stacja nie jest potrzebna; bywa przejazdem bez postoju, którego nie ma
+                # w stop_times (plk_sequence liczy też przejazdy).
+                pairs = [(tid, "") for tid in trip["trip_ids"]]
+            else:
+                stops = index.get(r.get("seq"))
+                if not stops:
+                    stats["alert: para niedopasowana"] += 1
+                    continue
+                pairs = [(s.tid, s.stop_id) for s in stops]
             for tid, stop_id in pairs:
                 end = max(static.end_at(tid, date), actual_end.get((tid, date), 0))
                 if end < now - FINISHED_GRACE_S:

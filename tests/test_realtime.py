@@ -561,6 +561,13 @@ def test_alert_names_both_legs_at_the_joining_station():
     [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
     assert alert["selectors"] == [("T_LEG0", D, ""), ("T_LEG1", D, "")]
 
+    # ...także zgłoszona na przejeździe bez postoju (plk_sequence spoza stop_times).
+    ds = [{"id": 1, "msg": "utr_48", "ar": [_pair(1, 1, 5)]}]
+    [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
+    assert alert["selectors"] == [("T_LEG0", D, ""), ("T_LEG1", D, "")]
+    ds = [{"id": 1, "msg": "B. Wypadek.", "ar": [_pair(1, 1, 5)]}]
+    assert build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int)) == []
+
     # ...ale nie typ ze skutkiem na odcinku (komunikacja zastępcza).
     ds = [{"id": 1, "msg": "utr_32", "ar": [_pair(1, 1, 2)]}]
     [alert] = build_alerts(Static(), ds, {}, _at(8, 0), defaultdict(int))
