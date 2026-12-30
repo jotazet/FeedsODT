@@ -85,8 +85,13 @@ def _select(
     candidates: list[Candidate],
     work: Path,
     today: date,
+    published_end: str,
 ) -> tuple[list[Package], Path]:
-    """Pobiera to, co trzeba, i zwraca wybrane paczki wraz z gotowym plikiem."""
+    """Pobiera to, co trzeba, i zwraca wybrane paczki wraz z gotowym plikiem.
+
+    ``published_end`` to ostatni dzień opublikowanego feedu (RRRR-MM-DD) albo
+    pusty napis, gdy niczego jeszcze nie opublikowano.
+    """
     if cfg.select == "single":
         if len(candidates) > 1:
             log.warning(
@@ -117,6 +122,15 @@ def _select(
     if not chain:
         raise gtfs.GtfsError(
             f"żadna z {len(probed)} sprawdzonych paczek nie obejmuje {today:%Y-%m-%d}"
+        )
+
+    # Paczka pominięta w środku łańcucha (GZM) urywa go na dziurze. Krótszy feed
+    # nie może wtedy zastąpić dłuższego: zniknęłyby dni, które odbiorcy już mają.
+    chain_end = f"{chain[-1].window.end:%Y-%m-%d}"
+    if len(probed) < len(shortlisted) and chain_end < published_end:
+        raise gtfs.GtfsError(
+            f"bez pominiętych paczek feed sięga tylko {chain_end}, "
+            f"a opublikowany {published_end}"
         )
 
     if len(chain) == 1:
@@ -213,7 +227,8 @@ def run_source(
         # daty (Gorzów: /files/file_add/download/77_gtfsgw.zip). Każdy odcisk
         # liczony z samej listy byłby tam wieczne "bez zmian". O tym, czy jest co
         # publikować, decyduje dopiero sha256 pobranej treści.
-        chain, staged = _select(cfg, session, candidates, work, today)
+        published_end = previous.get("feed_end", "") if output_path.is_file() else ""
+        chain, staged = _select(cfg, session, candidates, work, today, published_end)
         window = FeedWindow(
             start=min(package.window.start for package in chain),
             end=max(package.window.end for package in chain),
