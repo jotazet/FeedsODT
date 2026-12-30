@@ -46,9 +46,8 @@ CALENDAR_FILES = ("calendar.txt", "calendar_dates.txt")
 REQUIRED_AGENCY_FIELDS = ("agency_name", "agency_url", "agency_timezone")
 
 #: Ile paczek z przeszłości zostawić na krótkiej liście. Jedna wystarcza do
-#: pokrycia dzisiaj, reszta to zapas na paczki wadliwe. Wrocław potrafi wydać
-#: ich kilka z rzędu: pod koniec grudnia 2026 dobra była dopiero czwarta, i to
-#: na równi z inną o tej samej dacie w nazwie, stąd pięć, a nie cztery.
+#: pokrycia dzisiaj, reszta to zapas na wadliwe i już zakończone. Pięć, bo tyle
+#: wymagał Wrocław w grudniu 2026 (układ w tests/test_chain.py).
 KEEP_PAST = 5
 
 #: Ile paczek bez czytelnej daty zostawić, gdy inne tę datę mają. Zwykle są to

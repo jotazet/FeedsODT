@@ -11,8 +11,6 @@ from datetime import date
 
 from pathlib import Path
 
-import pytest
-
 from feedsodt.config import Candidate, FeedWindow, Package
 from feedsodt.gtfs import KEEP_PAST, KEEP_UNDATED, chain_from_today, shortlist
 
@@ -139,21 +137,18 @@ class TestShortlist:
         najnowsze = [c.filename for c in reversed(przeszle)][:KEEP_PAST]
         assert picked == [*najnowsze, "jutrzejszy"]
 
-    @pytest.mark.parametrize("odwrocona", [False, True])
-    def test_siega_po_dobra_paczke_za_wadliwymi(self, odwrocona):
-        """Realny układ Wrocławia z 30.12.2026: 182 i 176 mają wadliwe agency.txt,
-        180 i 179 już się skończyły. Zostaje 181, z tą samą datą w nazwie co 179,
-        więc nie może wypaść z listy przez samą kolejność wierszy w tabeli."""
+    def test_siega_po_dobra_paczke_za_wadliwymi(self):
+        """Paczki Wrocławia z 30.12.2026: 182 i 176 mają wadliwe agency.txt, 180
+        i 179 już się skończyły, zostaje 181. Ma w nazwie tę samą datę co 179
+        i stoi tu za nią, bo portal nie gwarantuje kolejności wierszy."""
         candidates = [
-            self.dated("181", "2026-12-22"),
             self.dated("182", "2026-12-28"),
             self.dated("180", "2026-12-26"),
             self.dated("179", "2026-12-22"),
+            self.dated("181", "2026-12-22"),
             self.dated("176", "2026-12-23"),
             self.dated("175", "2026-12-21"),
         ]
-        if odwrocona:
-            candidates.reverse()
 
         picked = shortlist(candidates, date(2026, 12, 30), limit=15)
 

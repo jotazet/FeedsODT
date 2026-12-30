@@ -44,7 +44,7 @@ from .transform import Context, TransformError, get_transform
 log = logging.getLogger(__name__)
 
 #: Bezpiecznik na pobieranie w polityce today_forward. GZM ma 9 paczek,
-#: Wrocław po odsianiu archiwum zwykle 3. Limit chroni przed sytuacją, w której
+#: Wrocław po odsianiu archiwum zwykle ok. 8. Limit chroni przed sytuacją, w której
 #: źródło nagle wystawi setki plików bez dat w nazwach.
 MAX_DOWNLOADS = 15
 
