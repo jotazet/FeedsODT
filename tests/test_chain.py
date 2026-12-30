@@ -127,20 +127,32 @@ class TestShortlist:
         assert shortlist(candidates, TODAY, limit=15) == candidates
 
     def test_odsiewa_archiwum_gdy_daty_sa(self):
-        """Wrocław: 69 plików, z czego istotne są dwa ostatnie sprzed dzisiaj
-        i wszystkie przyszłe."""
-        candidates = [
-            self.dated("stary-1", "2026-01-10"),
-            self.dated("stary-2", "2026-02-10"),
-            self.dated("przedwczorajszy", "2026-08-08"),
-            self.dated("wczorajszy", "2026-08-17"),
-            self.dated("jutrzejszy", "2026-08-22"),
-        ]
+        """Wrocław: kilkadziesiąt plików, z czego istotne jest kilka ostatnich
+        sprzed dzisiaj i wszystkie przyszłe."""
+        przeszle = [self.dated(f"2026-08-{day}", f"2026-08-{day}") for day in range(10, 20)]
+        candidates = [*przeszle, self.dated("jutrzejszy", "2026-08-22")]
 
         picked = [c.filename for c in shortlist(candidates, TODAY, limit=15)]
 
-        assert picked == ["wczorajszy", "przedwczorajszy", "jutrzejszy"]
-        assert len([c for c in candidates if c.hint_start <= TODAY]) > KEEP_PAST
+        najnowsze = [c.filename for c in reversed(przeszle)][:KEEP_PAST]
+        assert picked == [*najnowsze, "jutrzejszy"]
+
+    def test_siega_po_dobra_paczke_za_wadliwymi(self):
+        """Paczki Wrocławia z 30.12.2026: 182 i 176 mają wadliwe agency.txt, 180
+        i 179 już się skończyły, zostaje 181. Ma w nazwie tę samą datę co 179
+        i stoi tu za nią, bo portal nie gwarantuje kolejności wierszy."""
+        candidates = [
+            self.dated("182", "2026-12-28"),
+            self.dated("180", "2026-12-26"),
+            self.dated("179", "2026-12-22"),
+            self.dated("181", "2026-12-22"),
+            self.dated("176", "2026-12-23"),
+            self.dated("175", "2026-12-21"),
+        ]
+
+        picked = shortlist(candidates, date(2026, 12, 30), limit=15)
+
+        assert "181" in [c.filename for c in picked]
 
     def test_zostawia_kilka_bez_daty_jako_zabezpieczenie(self):
         """Gdyby źródło zmieniło konwencję nazw, nowe pliki nie miałyby daty —

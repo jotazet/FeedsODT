@@ -350,7 +350,7 @@ run_at      = "02:00"        # własny slot, codziennie; wolne co 10 min od 02:0
 ```
 
 Gdy wersji jest wiele, `hint_date` wyłuskuje datę początku obowiązywania z tekstu
-wiersza — dzięki temu Wrocław pobiera 5 plików zamiast 69:
+wiersza — dzięki temu Wrocław pobiera kilka plików zamiast wszystkich:
 
 ```toml
 hint_date  = "(\\d{2})(\\d{2})(\\d{4})"
@@ -523,7 +523,11 @@ hosta ([docs/wdrozenie.md](docs/wdrozenie.md)).
 poza tym. Osobny katalog roboczy, osobny plik wyjściowy (unikalność nazw jest
 sprawdzana przy starcie), osobny wpis w `index.json`, własny `try/except`.
 * **Publikowane jest tylko to, co przeszło walidację**: poprawny ZIP, komplet
-  wymaganych tabel GTFS i dający się odczytać okres obowiązywania.
+  wymaganych tabel GTFS, dający się odczytać okres obowiązywania oraz nazwa, adres
+  WWW i strefa czasowa przy każdym przewoźniku w `agency.txt` (pusty adres
+  wystarcza, żeby OpenTripPlanner odrzucił cały feed). Przy `today_forward`
+  wadliwa paczka wypada, a wybór pada na następną dobrą. Poprzednia wersja zostaje,
+  gdy dobrej nie ma albo gdy bez pominiętej feed sięgałby krócej niż opublikowany.
 * **Przeterminowanie jest widoczne.** `index.json` podaje przy każdym feedzie
   `covers_today` i `days_ahead`, a log ostrzega, gdy feed nie obejmuje dzisiaj
   albo kończy się wcześniej, niż wypadnie następne sprawdzenie. Próg wynika
@@ -657,8 +661,9 @@ Testy **nie ruszają sieci** — budują sztuczne paczki GTFS w katalogu tymczas
 | plik | co pilnuje |
 |---|---|
 | `test_chain.py` | dobór paczek: układ GZM (9 rozłącznych), układ Wrocławia (nakładające się — nie wolno doklejać), dziury, kolejność wejścia, odsiewanie archiwum |
+| `test_select.py` | przebieg źródła z wadliwą paczką: wybór następnej dobrej, zachowanie dłuższego feedu, gdy łańcuch się urywa |
 | `test_merge.py` | brak duplikatów `trip_id`, `trip_id` źródła dla kursów wspólnych dla paczek, brak sierot, deduplikacja przystanków i kształtów, głosowanie większościowe, determinizm bajt w bajt, przerwanie przy zmianie schematu |
-| `test_gtfs_window.py` | odczyt okna z `feed_info.txt` i ścieżka zapasowa przez `calendar.txt`, odrzucanie uszkodzonych archiwów |
+| `test_gtfs_window.py` | odczyt okna z `feed_info.txt` i ścieżka zapasowa przez `calendar.txt`, odrzucanie uszkodzonych archiwów i niepełnego `agency.txt` |
 | `test_sources.py` | rozpoznawanie odnośnika po adresie i po podpisie, podpowiedzi dat, walidacja `sources.toml`, sloty w cyklu wielodniowym i ich rotacja |
 | `test_lock_wait.py` | slot trafiający na trwający przebieg czeka, zamiast przepaść; limit oczekiwania |
 | `test_platforms.py` | translacja oznaczeń peronów, składanie diakrytyków w nazwach stacji, ścieżki zapasowe przy braku sieci |
