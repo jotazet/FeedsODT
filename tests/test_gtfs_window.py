@@ -80,6 +80,26 @@ class TestWalidacja:
         with pytest.raises(GtfsError, match="calendar"):
             validate(path)
 
+    @pytest.mark.parametrize("pole", ["agency_name", "agency_url", "agency_timezone"])
+    def test_odrzuca_przewoznika_bez_wymaganego_pola(self, tmp_path, pole):
+        """Wrocław, grudzień 2026: nieużywany przewoźnik „<--->" z pustym
+        agency_url. Żadna linia do niego nie należy, a OTP i tak odrzuca cały feed."""
+        tables = feed_tables(start=date(2026, 12, 28), end=date(2027, 1, 10))
+        poprawny = tables["agency.txt"][0]
+        tables["agency.txt"].append({**poprawny, "agency_id": "2", pole: " "})
+        path = write_gtfs(tmp_path / "przewoznik.zip", tables)
+
+        with pytest.raises(GtfsError, match=f"agency.txt, wiersz 3: brakuje {pole}$"):
+            validate(path)
+
+    def test_odrzuca_agency_bez_wymaganej_kolumny(self, tmp_path):
+        tables = feed_tables(start=date(2026, 12, 28), end=date(2027, 1, 10))
+        del tables["agency.txt"][0]["agency_url"]
+        path = write_gtfs(tmp_path / "bez-kolumny.zip", tables)
+
+        with pytest.raises(GtfsError, match="agency_url"):
+            validate(path)
+
     def test_odrzuca_uszkodzone_dane_w_archiwum(self, build):
         """Regresja: rozsypany strumień deflate rzuca zlib.error, którego
         zipfile.testzip() u siebie NIE łapie (łapie tylko BadZipFile). Zanim

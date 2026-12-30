@@ -41,9 +41,15 @@ REQUIRED_FILES = ("agency.txt", "stops.txt", "routes.txt", "trips.txt", "stop_ti
 
 CALENDAR_FILES = ("calendar.txt", "calendar_dates.txt")
 
+#: Pola, których GTFS wymaga w każdym wierszu agency.txt. Pusty agency_url, nawet
+#: u przewoźnika bez linii, wystarcza, żeby OpenTripPlanner odrzucił cały feed.
+REQUIRED_AGENCY_FIELDS = ("agency_name", "agency_url", "agency_timezone")
+
 #: Ile paczek z przeszłości zostawić na krótkiej liście. Jedna wystarcza do
-#: pokrycia dzisiaj, druga to zapas na wypadek, gdyby pierwsza była uszkodzona.
-KEEP_PAST = 2
+#: pokrycia dzisiaj, reszta to zapas na paczki wadliwe. Wrocław potrafi wydać
+#: ich kilka z rzędu: pod koniec grudnia 2026 dobra była dopiero czwarta, i to
+#: na równi z inną o tej samej dacie w nazwie, stąd pięć, a nie cztery.
+KEEP_PAST = 5
 
 #: Ile paczek bez czytelnej daty zostawić, gdy inne tę datę mają. Zwykle są to
 #: pozostałości po starszej konwencji nazw (Wrocław ma 23 takie z 69) i nie ma
@@ -123,6 +129,15 @@ def validate(path: Path) -> FeedWindow:
                 raise GtfsError(f"{path.name}: brakuje plików GTFS: {', '.join(missing)}")
             if not any(calendar in names for calendar in CALENDAR_FILES):
                 raise GtfsError(f"{path.name}: brak calendar.txt i calendar_dates.txt")
+
+            for line, row in enumerate(read_table(archive, "agency.txt"), start=2):
+                empty = [
+                    field for field in REQUIRED_AGENCY_FIELDS if not (row.get(field) or "").strip()
+                ]
+                if empty:
+                    raise GtfsError(
+                        f"{path.name}: agency.txt, wiersz {line}: brakuje {', '.join(empty)}"
+                    )
 
         return read_window(path)
     except ARCHIVE_ERRORS as exc:

@@ -41,7 +41,7 @@
 
 # --- Wrocław -----------------------------------------------------------------
 # Tabela z 69 wersjami, nieposortowana, o nakładających się okresach.
-# hint_date (DDMMYYYY z nazwy) pozwala pobrać 3 pliki zamiast 69.
+# hint_date (DDMMYYYY z nazwy) pozwala pobrać kilka plików zamiast wszystkich.
 [[source]]
 name         = "wroclaw"
 run_at      = "00:00"
