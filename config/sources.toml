@@ -24,6 +24,9 @@
 #               liczą się dwa naraz. Źródła z `shape` stoją od 00:50, bo
 #               silniki routujące wstają o 00:45 (shaper/engines.crontab).
 #               Bez run_at źródło idzie o wspólnej godzinie FEEDSODT_RUN_AT.
+#   prefer_newest — opcjonalne, dla today_forward: z paczek obejmujących dzisiaj
+#               wygrywa zaczynająca się najpóźniej, a nie sięgająca najdalej;
+#               dla źródeł, w których nowa publikacja zastępuje poprzednią
 #   run_day   — dzień w cyklu (0..FEEDSODT_INTERVAL_DAYS-1), tylko przy cyklu
 #               dłuższym niż doba; przy codziennym przebiegu zbędne.
 #
@@ -86,6 +89,7 @@ folder       = "Dane rozkładowe"
 file_pattern = "^GTFS_.*\\.zip$"
 hint_date    = "(\\d{4})\\.(\\d{2})\\.(\\d{2})"
 select       = "today_forward"
+prefer_newest = true
 
 # --- Gorzów Wielkopolski ------------------------------------------------------
 # Stały adres, ale plik pod nim się zmienia. Serwer bywa wrażliwy na częste

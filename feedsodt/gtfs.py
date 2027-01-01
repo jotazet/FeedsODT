@@ -182,7 +182,9 @@ def shortlist(candidates: list[Candidate], today: date, limit: int) -> list[Cand
     return picked
 
 
-def chain_from_today(packages: list[Package], today: date) -> list[Package]:
+def chain_from_today(
+    packages: list[Package], today: date, prefer_newest: bool = False
+) -> list[Package]:
     """Buduje łańcuch paczek pokrywający dzisiaj i możliwie dużo dni w przód.
 
     Zwraca pustą listę, gdy żadna paczka nie obejmuje dzisiejszej daty.
@@ -193,8 +195,14 @@ def chain_from_today(packages: list[Package], today: date) -> list[Package]:
     if not covering:
         return []
 
-    # Spośród obejmujących dzisiaj bierzemy tę, która sięga najdalej.
-    first = max(covering, key=lambda package: package.window.end)
+    # Spośród obejmujących dzisiaj bierzemy tę, która sięga najdalej. Gdy nowa paczka
+    # zastępuje poprzednią (Częstochowa), wygrywa późniejszy start, nawet jeśli kończy
+    # się wcześniej. Nie dla wszystkich: Wrocław wydaje obok rozkładu na trzy tygodnie
+    # paczki na dwa dni świąt i to one ucięłyby feed.
+    if prefer_newest:
+        first = max(covering, key=lambda package: (package.window.start, package.window.end))
+    else:
+        first = max(covering, key=lambda package: package.window.end)
     chain = [first]
     remaining.remove(first)
     day = first.window.end + timedelta(days=1)

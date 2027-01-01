@@ -303,6 +303,10 @@ i sięgającą najdalej, a za nią doklejamy kolejne, z których każda zaczyna 
 paczka zachodząca na już wybrany zakres zdublowałaby kursy w dniach wspólnych,
 a zaczynająca się później zostawiłaby dziurę w rozkładzie.
 
+Z `prefer_newest = true` pierwszą paczką jest ta, która zaczyna się najpóźniej, a nie
+sięgająca najdalej. To dla źródeł, w których nowa publikacja zastępuje poprzednią
+(Częstochowa), także wtedy, gdy kończy się wcześniej.
+
 W praktyce: u GZM łańcuch spina wszystkie 9 paczek w komplet 14 dni; u Wrocławia
 kończy się na pierwszej, bo kolejne się z nią nakładają.
 
@@ -376,6 +380,7 @@ folder       = "Dane rozkładowe"
 file_pattern = "^GTFS_.*\\.zip$"
 hint_date    = "(\\d{4})\\.(\\d{2})\\.(\\d{2})"   # data w nazwie katalogu
 select       = "today_forward"
+prefer_newest = true                              # nowy katalog zastępuje poprzedni
 ```
 
 Portal, który nie pasuje do żadnego z trzech, wymaga resolvera — jednej funkcji
