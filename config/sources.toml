@@ -74,7 +74,7 @@ colors_file = "gzm-routes.txt"
 # --- Częstochowa --------------------------------------------------------------
 # Publiczny share Nextcloud: katalog na każdą publikację (2026.08.21/),
 # w środku kilka formatów. Katalog pojawia się przed startem rozkładu (2027.01.04/
-# był już 31 grudnia), więc do dziś prowadzi łańcuch, a nie sam najnowszy.
+# był już 31 grudnia), więc plik na dziś wybiera today_forward, a nie data katalogu.
 [[source]]
 name         = "czestochowa"
 run_at      = "00:20"
@@ -220,7 +220,8 @@ select      = "single"
 # --- ZKKM Chrzanów ------------------------------------------------------------
 # 26 linii autobusowych, wszystkie w jednej barwie organizatora. Nazwa pliku zmienia
 # się z wydaniem (google-transit-3.zip, potem -v2.zip), a stary plik zostaje pod swoim
-# adresem, więc bierzemy odnośnik ze strony.
+# adresem, więc bierzemy odnośnik ze strony. today_forward, bo nowy plik może trafić
+# na stronę przed startem rozkładu.
 [[source]]
 name        = "zkkm"
 run_at      = "01:20"
@@ -232,4 +233,4 @@ transform   = "odt"
 route_color = "0462A2"
 shape       = "bus"
 shape_area  = "poland"
-select      = "single"
+select      = "today_forward"

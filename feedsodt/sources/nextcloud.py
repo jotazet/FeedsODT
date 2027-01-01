@@ -84,25 +84,27 @@ def resolve_nextcloud(cfg: SourceConfig, session: requests.Session) -> list[Cand
     # Katalogi nazwane datą sortują się leksykograficznie zgodnie z chronologią.
     for path in reversed(folders):
         publication = PurePosixPath(path).name
-        entries = [p for p in _propfind(session, origin + quote(path), token) if p[-1] != "/"]
-        names = [PurePosixPath(p).name for p in entries]
-        matching = [(p, name) for p, name in zip(entries, names) if matcher.search(name)]
+        hint_start = parse_hint(publication, str(hint_date), hint_order) if hint_date else None
+        files = {
+            PurePosixPath(p).name: p
+            for p in _propfind(session, origin + quote(path), token)
+            if not p.endswith("/")
+        }
+        matching = [name for name in files if matcher.search(name)]
         if not matching:
             log.warning(
                 "[%s] %s: brak pliku pasującego do wzorca %r (jest: %s)",
                 cfg.name,
                 publication,
                 file_pattern,
-                ", ".join(names),
+                ", ".join(files),
             )
-        for file_path, name in matching:
+        for name in matching:
             candidates.append(
                 Candidate(
-                    url=origin + quote(file_path),
+                    url=origin + quote(files[name]),
                     filename=name,
-                    hint_start=parse_hint(publication, str(hint_date), hint_order)
-                    if hint_date
-                    else None,
+                    hint_start=hint_start,
                     auth=(token, ""),
                 )
             )
