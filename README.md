@@ -81,7 +81,7 @@ docker compose exec fetcher python -m feedsodt list       # co jest skonfigurowa
 |---|---|---|---|
 | [Wrocław](https://open-data.cui.wroclaw.pl/hdb/ft/6/) | `html` | `today_forward` | 69 wersji w nieposortowanej tabeli, okresy się nakładają |
 | [GZM](https://otwartedane.metropoliagzm.pl/dataset/rozklady-jazdy-i-lokalizacja-przystankow-gtfs-wersja-rozszerzona) | `ckan` | `today_forward` | 9 paczek o rozłącznych oknach, scalane w jeden feed; barwy tramwajów i trolejbusów ze schematów ZTM |
-| [Częstochowa](https://mpk.czest.pl/public/cloud/index.php/s/uutbhxukj2pYM6T) | `nextcloud` | `single` | katalog na publikację, w środku 5 formatów |
+| [Częstochowa](https://mpk.czest.pl/public/cloud/index.php/s/uutbhxukj2pYM6T) | `nextcloud` | `today_forward` | katalog na publikację, w środku 5 formatów; nowy pojawia się przed startem rozkładu |
 | [Gorzów Wlkp.](https://bip.mzk-gorzow.com.pl/gtfs.html) | `html` | `single` | serwer wrażliwy na częste odpytywanie |
 | [Zielona Góra](https://www.mzk.zgora.pl/dla-deweloperow) | `html` | `single` | nazwa pliku to hash, rozpoznanie po podpisie linku |
 | [Rybnik](https://km.rybnik.pl/435/pliki-do-pobrania.html) | `html` | `single` | |
@@ -90,7 +90,7 @@ docker compose exec fetcher python -m feedsodt list       # co jest skonfigurowa
 | [ZKGKM Olkusz](https://api.odt.org.pl/feed/9/google_transit.zip) | `direct` | `single` | 28 linii bez barw i bez geometrii — `transform = "odt"` + `shape` |
 | [MLD (Koleje Małopolskie)](https://gtfs.kolejemalopolskie.com.pl/GTFS-ST/GTFS.zip) | `direct` | `single` | 70 linii dowozowych, barwy z tabeli organizatora |
 | [SKA (Koleje Małopolskie)](https://gtfs.kolejemalopolskie.com.pl/) | `direct` | `single` | perony trzymane w `stop_headsign` — przebudowa `ska,odt` + `shape` |
-| [ZKKM Chrzanów](https://zkkm.pl/files/pl/gtfs/google-transit-3.zip) | `direct` | `single` | 26 linii w jednej barwie organizatora |
+| [ZKKM Chrzanów](https://zkkm.pl/rozklady-jazdy-format-gtfs/) | `html` | `today_forward` | 26 linii w jednej barwie organizatora |
 
 ## Przebudowa feedu (`transform`)
 
@@ -303,6 +303,10 @@ i sięgającą najdalej, a za nią doklejamy kolejne, z których każda zaczyna 
 paczka zachodząca na już wybrany zakres zdublowałaby kursy w dniach wspólnych,
 a zaczynająca się później zostawiłaby dziurę w rozkładzie.
 
+Z `prefer_newest = true` pierwszą paczką jest ta, która zaczyna się najpóźniej, a nie
+sięgająca najdalej. To dla źródeł, w których nowa publikacja zastępuje poprzednią
+(Częstochowa), także wtedy, gdy kończy się wcześniej.
+
 W praktyce: u GZM łańcuch spina wszystkie 9 paczek w komplet 14 dni; u Wrocławia
 kończy się na pierwszej, bo kolejne się z nią nakładają.
 
@@ -374,6 +378,9 @@ base_url     = "https://przyklad.pl/cloud"
 token        = "TOKEN_Z_URL"
 folder       = "Dane rozkładowe"
 file_pattern = "^GTFS_.*\\.zip$"
+hint_date    = "(\\d{4})\\.(\\d{2})\\.(\\d{2})"   # data w nazwie katalogu
+select       = "today_forward"
+prefer_newest = true                              # nowy katalog zastępuje poprzedni
 ```
 
 Portal, który nie pasuje do żadnego z trzech, wymaga resolvera — jednej funkcji

@@ -6,7 +6,9 @@ TransXChange). Strona udostępnienia to aplikacja JavaScriptowa, więc nie da si
 jej sparsować jak HTML-a; za to Nextcloud wystawia WebDAV, w którym token
 udostępnienia jest loginem, a hasło pozostaje puste.
 
-Bierzemy najnowszy katalog i w nim plik pasujący do wzorca.
+Oddajemy plik pasujący do wzorca z każdego katalogu, od najnowszego. Katalog
+pojawia się na kilka dni przed startem rozkładu, więc sam najnowszy nie musi
+obejmować dzisiaj; wybór należy do polityki ``today_forward``.
 """
 
 from __future__ import annotations
@@ -76,32 +78,37 @@ def resolve_nextcloud(cfg: SourceConfig, session: requests.Session) -> list[Cand
     if not folders:
         raise ResolveError(f"{root}: brak podkatalogów z publikacjami")
 
-    # Katalogi nazwane datą sortują się leksykograficznie zgodnie z chronologią.
-    newest = folders[-1]
-    log.info("[%s] najnowsza publikacja: %s", cfg.name, PurePosixPath(newest.rstrip("/")).name)
-
     matcher = re.compile(str(file_pattern), re.IGNORECASE)
-    entries = _propfind(session, origin + quote(newest), token)
     candidates = []
 
-    for path in entries:
-        if path.endswith("/"):
-            continue
-        name = PurePosixPath(path).name
-        if not matcher.search(name):
-            continue
-        candidates.append(
-            Candidate(
-                url=origin + quote(path),
-                filename=name,
-                hint_start=parse_hint(name, str(hint_date), hint_order) if hint_date else None,
-                auth=(token, ""),
+    # Katalogi nazwane datą sortują się leksykograficznie zgodnie z chronologią.
+    for path in reversed(folders):
+        publication = PurePosixPath(path).name
+        hint_start = parse_hint(publication, str(hint_date), hint_order) if hint_date else None
+        files = {
+            PurePosixPath(p).name: p
+            for p in _propfind(session, origin + quote(path), token)
+            if not p.endswith("/")
+        }
+        matching = [name for name in files if matcher.search(name)]
+        if not matching:
+            log.warning(
+                "[%s] %s: brak pliku pasującego do wzorca %r (jest: %s)",
+                cfg.name,
+                publication,
+                file_pattern,
+                ", ".join(files),
             )
-        )
+        for name in matching:
+            candidates.append(
+                Candidate(
+                    url=origin + quote(files[name]),
+                    filename=name,
+                    hint_start=hint_start,
+                    auth=(token, ""),
+                )
+            )
 
     if not candidates:
-        available = ", ".join(PurePosixPath(p).name for p in entries if not p.endswith("/"))
-        raise ResolveError(
-            f"{newest}: brak pliku pasującego do wzorca {file_pattern!r} (jest: {available})"
-        )
+        raise ResolveError(f"{root}: w żadnym katalogu nie ma pliku {file_pattern!r}")
     return candidates

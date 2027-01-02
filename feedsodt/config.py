@@ -57,6 +57,9 @@ class SourceConfig:
     #: Dzień w cyklu (0, 1, 2… przy FEEDSODT_INTERVAL_DAYS=3). Razem z run_at
     #: daje jeden slot na źródło — nigdy dwa naraz na tej samej maszynie.
     run_day: int = 0
+    #: Dla today_forward: spośród paczek obejmujących dzisiaj bierz tę, która
+    #: zaczyna się najpóźniej, zamiast sięgającej najdalej.
+    prefer_newest: bool = False
     #: pozostałe klucze z bloku [[source]], interpretowane przez konkretny resolver
     options: dict[str, object] = field(default_factory=dict)
 
@@ -278,6 +281,7 @@ def load_sources(path: Path) -> tuple[SourceConfig, ...]:
                 shape_area=str(options.pop("shape_area", "")).strip(),
                 run_at=run_at,
                 run_day=run_day,
+                prefer_newest=bool(options.pop("prefer_newest", False)),
                 options=options,
             )
         )

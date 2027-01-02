@@ -118,7 +118,7 @@ def _select(
         probed.append(package)
         log.info("[%s] %s -> %s", cfg.name, package.filename, package.window)
 
-    chain = gtfs.chain_from_today(probed, today)
+    chain = gtfs.chain_from_today(probed, today, cfg.prefer_newest)
     if not chain:
         raise gtfs.GtfsError(
             f"żadna z {len(probed)} sprawdzonych paczek nie obejmuje {today:%Y-%m-%d}"

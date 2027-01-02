@@ -74,6 +74,19 @@ class TestChainFromToday:
 
         assert names(chain_from_today(packages, TODAY)) == ["p1"]
 
+    def test_prefer_newest_bierze_nowsza_choc_konczy_sie_wczesniej(self):
+        """Częstochowa: rozkład tymczasowy zastępuje miesięczny, a po jego końcu
+        wraca miesięczny."""
+        packages = [
+            package("miesieczna", "2026-08-04", "2026-08-31"),
+            package("tymczasowa", "2026-08-18", "2026-08-24"),
+        ]
+
+        assert names(chain_from_today(packages, TODAY)) == ["miesieczna"]
+        assert names(chain_from_today(packages, TODAY, prefer_newest=True)) == ["tymczasowa"]
+        after = date(2026, 8, 25)
+        assert names(chain_from_today(packages, after, prefer_newest=True)) == ["miesieczna"]
+
     def test_sposrod_obejmujacych_dzisiaj_wygrywa_siegajaca_najdalej(self):
         packages = [
             package("krotka", "2026-08-20", "2026-08-25"),

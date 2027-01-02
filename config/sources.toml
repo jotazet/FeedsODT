@@ -24,6 +24,9 @@
 #               liczą się dwa naraz. Źródła z `shape` stoją od 00:50, bo
 #               silniki routujące wstają o 00:45 (shaper/engines.crontab).
 #               Bez run_at źródło idzie o wspólnej godzinie FEEDSODT_RUN_AT.
+#   prefer_newest — opcjonalne, dla today_forward: z paczek obejmujących dzisiaj
+#               wygrywa zaczynająca się najpóźniej, a nie sięgająca najdalej;
+#               dla źródeł, w których nowa publikacja zastępuje poprzednią
 #   run_day   — dzień w cyklu (0..FEEDSODT_INTERVAL_DAYS-1), tylko przy cyklu
 #               dłuższym niż doba; przy codziennym przebiegu zbędne.
 #
@@ -73,7 +76,8 @@ colors_file = "gzm-routes.txt"
 
 # --- Częstochowa --------------------------------------------------------------
 # Publiczny share Nextcloud: katalog na każdą publikację (2026.08.21/),
-# w środku kilka formatów. Bierzemy najnowszy katalog i plik GTFS_*.zip.
+# w środku kilka formatów. Katalog pojawia się przed startem rozkładu (2027.01.04/
+# był już 31 grudnia), więc plik na dziś wybiera today_forward, a nie data katalogu.
 [[source]]
 name         = "czestochowa"
 run_at      = "00:20"
@@ -83,7 +87,9 @@ base_url     = "https://mpk.czest.pl/public/cloud"
 token        = "uutbhxukj2pYM6T"
 folder       = "Dane rozkładowe"
 file_pattern = "^GTFS_.*\\.zip$"
-select       = "single"
+hint_date    = "(\\d{4})\\.(\\d{2})\\.(\\d{2})"
+select       = "today_forward"
+prefer_newest = true
 
 # --- Gorzów Wielkopolski ------------------------------------------------------
 # Stały adres, ale plik pod nim się zmienia. Serwer bywa wrażliwy na częste
@@ -216,16 +222,19 @@ shape_area  = "poland"
 select      = "single"
 
 # --- ZKKM Chrzanów ------------------------------------------------------------
-# 26 linii autobusowych, wszystkie w jednej barwie organizatora.
+# 26 linii autobusowych, wszystkie w jednej barwie organizatora. Nazwa pliku zmienia
+# się z wydaniem (google-transit-3.zip, potem -v2.zip), a stary plik zostaje pod swoim
+# adresem, więc bierzemy odnośnik ze strony. today_forward, bo nowy plik może trafić
+# na stronę przed startem rozkładu.
 [[source]]
 name        = "zkkm"
 run_at      = "01:20"
 output      = "zkkm-gtfs.zip"
-resolver    = "direct"
-url         = "https://zkkm.pl/files/pl/gtfs/google-transit-3.zip"
-filename    = "zkkm-GTFS.zip"
+resolver    = "html"
+url         = "https://zkkm.pl/rozklady-jazdy-format-gtfs/"
+link_pattern = "/files/.*gtfs.*\\.zip$"
 transform   = "odt"
 route_color = "0462A2"
 shape       = "bus"
 shape_area  = "poland"
-select      = "single"
+select      = "today_forward"

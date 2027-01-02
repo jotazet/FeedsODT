@@ -31,7 +31,7 @@ def portal(tmp_path, monkeypatch):
     app.output_dir.mkdir()
     cfg = SimpleNamespace(
         name="test", output="test.zip", resolver="html", select="today_forward",
-        transform="", shape="",
+        transform="", shape="", prefer_newest=False,
     )
     index = Index.load(app.output_dir)
 

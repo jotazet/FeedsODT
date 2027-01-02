@@ -75,6 +75,66 @@ class TestResolverHtml:
         assert len(resolve(html)) == 1
 
 
+class TestResolverNextcloud:
+    """MPK Częstochowa: katalog na publikację, w środku kilka formatów."""
+
+    ROOT = "/cloud/public.php/webdav/Dane/"
+    FILES = {
+        "2026.12.01": ["GTFS_2026_12_01.zip", "DBF.zip"],
+        "2027.01.01": ["GTFS_2027_01_01.zip"],
+        "2027.01.04": ["GTFS_2027_01_04.zip", "Eksport.zip"],
+    }
+
+    def resolve(self, files):
+        def listing(path):
+            name = path.removeprefix(self.ROOT).rstrip("/")
+            children = files[name] if name else [f"{folder}/" for folder in files]
+            hrefs = [path, *(path + child for child in children)]
+            return "".join(f"<d:href>{href}</d:href>" for href in hrefs)
+
+        class Session:
+            def request(self, method, url, **kwargs):
+                text = listing(url.removeprefix("https://example.pl"))
+                return SimpleNamespace(text=text, raise_for_status=lambda: None)
+
+        cfg = SourceConfig(
+            name="test",
+            output="test-gtfs.zip",
+            resolver="nextcloud",
+            select="today_forward",
+            options={
+                "base_url": "https://example.pl/cloud",
+                "token": "T",
+                "folder": "Dane",
+                "file_pattern": r"^GTFS_.*\.zip$",
+                "hint_date": r"(\d{4})\.(\d{2})\.(\d{2})",
+            },
+        )
+        return get_resolver("nextcloud")(cfg, Session())
+
+    def test_oddaje_plik_z_kazdej_publikacji_z_data_katalogu(self):
+        """Regresja. 31 grudnia najnowszy katalog był już na 4 stycznia i sam
+        zastąpił rozkład obowiązujący do tego dnia."""
+        found = self.resolve(self.FILES)
+
+        assert [(c.filename, c.hint_start) for c in found] == [
+            ("GTFS_2027_01_04.zip", date(2027, 1, 4)),
+            ("GTFS_2027_01_01.zip", date(2027, 1, 1)),
+            ("GTFS_2026_12_01.zip", date(2026, 12, 1)),
+        ]
+
+    def test_katalog_bez_gtfs_nie_zatrzymuje_pozostalych(self):
+        found = self.resolve({**self.FILES, "2027.02.01": ["DBF.zip"]})
+
+        assert len(found) == 3
+
+    def test_brak_gtfs_w_kazdym_katalogu_to_blad(self):
+        from feedsodt.sources import ResolveError
+
+        with pytest.raises(ResolveError, match="w żadnym katalogu"):
+            self.resolve({"2027.01.01": ["DBF.zip"]})
+
+
 class TestPodpowiedzDaty:
     def test_czyta_date_z_sasiedniej_komorki_wiersza(self):
         """Regresja. W tabeli Wrocławia nazwa pliku stoi w innym <td> niż przycisk.
